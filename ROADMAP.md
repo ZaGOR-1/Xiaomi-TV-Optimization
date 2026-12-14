@@ -6,7 +6,7 @@
 | v0.1.0 (R03) | Published pre-release. Initial remote CI passed. | Попередній випуск опубліковано. Перший віддалений CI пройшов. |
 | R04 package audit | R04.1 verified the live inventory, exact package states and stock HOME. No new disable candidates. Functional tests and comparable workload runs remain future work. | R04.1 підтвердив поточний перелік, точні стани пакетів і штатний HOME. Нових кандидатів на вимкнення немає. Функціональні тести й зіставні виміри навантажень ще попереду. |
 | Stock HOME | R05 audits normal mode. The Apps Only Mode comparison is deferred to preserve Assistant and search. | R05 оцінює звичайний режим. Порівняння з Apps Only Mode відкладено, щоб зберегти Assistant і пошук. |
-| Privacy research | Distinguish Xiaomi and Google telemetry with authorized network traffic analysis. | Дослідити телеметрію Xiaomi та Google з дозволеним аналізом мережевого трафіку. |
+| R06 network audit | Verified DNS behavior for tested names. No new filter candidates. Synchronized TV-only attribution and IPv6 coverage remain open. | Перевірено DNS для тестових імен. Нових кандидатів на фільтрацію немає. Синхронізована атрибуція лише для TV та покриття IPv6 залишаються відкритими. |
 | Stability / performance | Capture repeated idle and playback runs, plus long-term stability checks. | Повторити вимірювання idle та відтворення, перевірити тривалу стабільність. |
 | Factory Reset | Rehearse the complete guide with explicit approval. Automate verifications as evidence allows. | За окремим дозволом пройти повний посібник. Автоматизувати перевірки відповідно до доказів. |
 | Device coverage | Add model/firmware support with separate package and function evidence. | Додавати моделі й firmware лише з окремими доказами щодо пакетів і функцій. |
