@@ -21,6 +21,18 @@ PACKAGE_HEADER = re.compile(r"^  Package \[([^\]]+)\]", re.M)
 USER_ZERO = re.compile(r"^    User 0: (.*)$", re.M)
 ANIMATIONS = ("window_animation_scale", "transition_animation_scale", "animator_duration_scale")
 ANIMATION_VALUE = re.compile(r"(?:[0-9]{1,4}(?:\.[0-9]{1,8})?|\.[0-9]{1,8})")
+TERMINAL_ESCAPE = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))")
+CONTROL_CHARACTER = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]")
+PRIVATE_DIAGNOSTIC_FIELD = re.compile(
+    r"(?i)\baccount\s*\{|\b(?:account(?:name|id|email)?|email|user(?:name|_id)|"
+    r"serial(?:no|number)?|ssid|bssid|(?:api[_-]?)?token|password|passwd)\b\s*[:=]"
+)
+ACCOUNT_ADDRESS = re.compile(
+    r"(?i)[\w.!#$%&'*+/=?^\x60{|}~+-]+(?:@|%40|\\u0040)"
+    r"[\w-]+(?:\.[\w-]+)*"
+)
+MAC_ADDRESS = re.compile(r"(?i)(?<![\w:])(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}(?![\w:])")
+IP_ADDRESS = re.compile(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])")
 PROFILES = {
     "conservative": "selective",
     "balanced": "selective",
@@ -62,7 +74,7 @@ PERFORMANCE = {
         "/sys/devices/system/cpu/cpu2/cpufreq/scaling_cur_freq",
         "/sys/devices/system/cpu/cpu3/cpufreq/scaling_cur_freq",
     ),
-    "top": ("top", "-b", "-n", "1", "-m", "15"),
+    "top": ("top", "-b", "-n", "1", "-m", "15", "-o", "PID,STAT,%CPU,%MEM,TIME+"),
     "memory": ("cat", "/proc/meminfo"),
     "zram": ("cat", "/sys/block/zram0/disksize", "/sys/block/zram0/mm_stat"),
     "storage": ("df", "-h", "/data"),
@@ -72,7 +84,7 @@ PERFORMANCE = {
 }
 DEEP = {
     **PERFORMANCE,
-    "process-states": ("ps", "-A", "-o", "PID,STAT,NAME"),
+    "process-states": ("ps", "-A", "-o", "PID,STAT"),
     "memory-pressure": ("cat", "/proc/pressure/memory"),
     "io-pressure": ("cat", "/proc/pressure/io"),
     "buffers": ("logcat", "-g"),
@@ -413,12 +425,43 @@ def profile_verify(adb, name):
     return 0 if okay else 1
 
 
+def sanitize_diagnostic(text):
+    text = CONTROL_CHARACTER.sub("", TERMINAL_ESCAPE.sub("", text))
+    lines = []
+    for line in text.splitlines():
+        if PRIVATE_DIAGNOSTIC_FIELD.search(line):
+            lines.append("[redacted diagnostic line]")
+        else:
+            line = ACCOUNT_ADDRESS.sub("[redacted account]", line)
+            line = MAC_ADDRESS.sub("[redacted MAC]", line)
+            lines.append(IP_ADDRESS.sub("[redacted IPv4]", line))
+    return "\n".join(lines)
+
+
+def diagnostic_summary(name, output):
+    if name == "kernel-recent":
+        return f"Bounded kernel capture: {len(output.splitlines())} lines. Log text omitted."
+    if name in {"ipv4-route", "ipv6-route"}:
+        lines = output.splitlines()
+        default = any(line.split()[:1] == ["default"] for line in lines)
+        return f"Route lines: {len(lines)}. Default route: {'present' if default else 'absent'}."
+    if name == "network-services":
+        services = {line.strip() for line in output.splitlines()}
+        selected = sorted(services & {"connectivity", "dnsresolver", "netd"})
+        return f"Selected services: {', '.join(selected) or 'none listed'}."
+    if name == "private-dns-specifier":
+        return "Not set" if output in {"", "null"} else "Configured (hostname omitted)"
+    if name == "private-dns-mode" and output not in {"off", "opportunistic", "hostname", "null"}:
+        return "Unrecognized mode (value omitted)"
+    return sanitize_diagnostic(output)
+
+
 def diagnostics(adb, commands):
     failed = False
     for name, words in commands.items():
         print(f"=== {name} ===")
         try:
-            print(adb.shell(*words))
+            print(diagnostic_summary(name, adb.shell(*words)))
         except (ValueError, subprocess.TimeoutExpired):
             print("Unavailable (timeout, unsupported command or restricted access)")
             failed = True
@@ -467,7 +510,8 @@ def main():
         if args.command == "connectivity":
             print("ADB transport ready")
         elif args.command == "inventory":
-            print(encoded(adb.identity()).decode(), end="")
+            identity = {key: sanitize_diagnostic(value) for key, value in adb.identity().items()}
+            print(encoded(identity).decode(), end="")
             return diagnostics(adb, DETAILS)
         elif args.command in {"packages", "snapshot"}:
             baseline = adb.inventory(adb.identity())

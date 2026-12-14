@@ -12,7 +12,7 @@ The owner reports a Xiaomi AX3000T with OpenWrt, an isolated IoT VLAN, dnsmasq, 
 | `googleads.g.doubleclick.net` and `firebaselogging.googleapis.com` gave NXDOMAIN, `youtube.com` resolved | Repeat both A and AAAA queries against the intended resolver and test real playback. Expected block responses depend on resolver policy. |
 | Android Private DNS mode/specifier `null / null` | No stored override in those keys at that observation. Automatic Private DNS behavior remains possible. Check Android networking service availability and observe resolver traffic where authorized. |
 
-From a trusted test host on the TV VLAN, substitute your actual router resolver locally. Inspect DNS state over ADB with `network --serial "$TV_SERIAL"`. The ADB command only reads settings, routes and service names. Keep output private.
+From a trusted test host on the TV VLAN, substitute your actual router resolver locally. Inspect DNS state over ADB with `network --serial "$TV_SERIAL"`. The command reports Private DNS mode, whether a provider hostname is configured, selected Android services, and route counts and default-route presence. For a detailed route or resolver diagnosis, redirect raw ADB output to a private file.
 
 ```bash
 ROUTER_DNS=192.0.2.1

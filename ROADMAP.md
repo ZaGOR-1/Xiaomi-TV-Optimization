@@ -3,9 +3,9 @@
 | Area | English | Українська |
 | --- | --- | --- |
 | R01 | Bootstrap, recover knowledge and prepare bilingual documentation and local checks. Final review required. | Підготувати репозиторій, відновити відомості, двомовну документацію й локальні перевірки. Потрібен фінальний огляд. |
-| v0.1.0 (R02) | Preliminary release candidate. Run the first remote CI after the owner approves publication. | Попередня версія. Перший віддалений CI запустити після дозволу власника на публікацію. |
-| Package audit | Review dependencies, exact overrides and hardware feature matrix. Evaluate background service candidates. | Звірити залежності, точні overrides і матрицю функцій. Оцінити кандидати серед фонових служб. |
-| Stock HOME | Study Apps Only Mode on suitable Google TV firmware and document rollback. | Дослідити Apps Only Mode на відповідному firmware і задокументувати відкат. |
+| v0.1.0 (R03) | Published pre-release. Initial remote CI passed. | Попередній випуск опубліковано. Перший віддалений CI пройшов. |
+| R04 package audit | R04.1 verified the live inventory, exact package states and stock HOME. No new disable candidates. Functional tests and comparable workload runs remain future work. | R04.1 підтвердив поточний перелік, точні стани пакетів і штатний HOME. Нових кандидатів на вимкнення немає. Функціональні тести й зіставні виміри навантажень ще попереду. |
+| Stock HOME | R05 audits normal mode. The Apps Only Mode comparison is deferred to preserve Assistant and search. | R05 оцінює звичайний режим. Порівняння з Apps Only Mode відкладено, щоб зберегти Assistant і пошук. |
 | Privacy research | Distinguish Xiaomi and Google telemetry with authorized network traffic analysis. | Дослідити телеметрію Xiaomi та Google з дозволеним аналізом мережевого трафіку. |
 | Stability / performance | Capture repeated idle and playback runs, plus long-term stability checks. | Повторити вимірювання idle та відтворення, перевірити тривалу стабільність. |
 | Factory Reset | Rehearse the complete guide with explicit approval. Automate verifications as evidence allows. | За окремим дозволом пройти повний посібник. Автоматизувати перевірки відповідно до доказів. |

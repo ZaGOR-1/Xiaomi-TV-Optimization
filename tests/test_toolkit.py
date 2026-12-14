@@ -35,6 +35,7 @@ class FakeAdb:
         self.transport_id = "7"
         self.package_dump = None
         self.effective_disabled = set()
+        self.diagnostic_results = {}
 
     def run(self, argv, **kwargs):
         assert argv[0] == "adb" and kwargs["timeout"] == 15
@@ -57,6 +58,8 @@ class FakeAdb:
         return subprocess.CompletedProcess(argv, 0, result, "")
 
     def shell(self, args, argv):
+        if tuple(args) in self.diagnostic_results:
+            return self.diagnostic_results[tuple(args)]
         if args[0] == "getprop":
             props = {
                 "ro.product.model": "MiTV-MOOR2", "ro.product.device": "venom",
@@ -129,6 +132,44 @@ class ToolkitTests(unittest.TestCase):
         self.assertIn("Dry run", out)
         self.assertEqual(self.fake.writes, [])
         self.assertFalse(self.journal.exists())
+
+    def test_deep_audit_omits_kernel_bodies_and_redacts_account_diagnostics(self):
+        account = "demo" + "@" + "example.invalid"
+        encoded = "demo%40example.invalid"
+        diagnostic = {
+            tv.DEEP["kernel-recent"]: "kernel: opaque-private-value",
+            tv.DEEP["thermal"]: f"Temperature CPU: 50.0\nSource {account}\nSource {encoded}",
+            tv.DEEP["launcher-pss"]: "PSS 123456 KiB\nAccount {name=opaque-account}",
+            tv.DEEP["process-states"]: "PID STAT\n123 S",
+        }
+        self.fake.diagnostic_results = {command: "sample" for command in tv.DEEP.values()}
+        self.fake.diagnostic_results.update(diagnostic)
+        output, errors = self.cli("deep-audit", "--serial", SERIAL)
+        for private_value in (account, encoded, "opaque-private-value", "opaque-account"):
+            self.assertNotIn(private_value, output + errors)
+        for public_value in ("Temperature CPU: 50.0", "PSS 123456 KiB", "123 S", "1 lines"):
+            self.assertIn(public_value, output)
+        self.assertEqual(self.fake.writes, [])
+
+    def test_network_diagnostics_omit_addresses_and_resolver_hostname(self):
+        self.fake.diagnostic_results = {
+            tv.NETWORK["private-dns-mode"]: "hostname",
+            tv.NETWORK["private-dns-specifier"]: "resolver.example.invalid",
+            tv.NETWORK["network-services"]: "dnsresolver",
+            tv.NETWORK["ipv4-route"]: "default via 192.0.2.1 dev wlan0",
+            tv.NETWORK["ipv6-route"]: "default via 2001:db8::1 dev wlan0",
+        }
+        output, errors = self.cli("network", "--serial", SERIAL)
+        for private_value in ("resolver.example.invalid", "192.0.2.1", "2001:db8::1", "wlan0"):
+            self.assertNotIn(private_value, output + errors)
+        self.assertEqual(output.count("Default route: present"), 2)
+        self.assertIn("hostname omitted", output)
+        self.assertEqual(self.fake.writes, [])
+
+    def test_diagnostics_strip_escape_sequences_and_sensitive_fields(self):
+        raw = "\x1b[31mValue: 123\x1b[0m\nSSID=synthetic-name\npeer 00:11:22:33:44:55"
+        self.assertEqual(tv.sanitize_diagnostic(raw),
+                         "Value: 123\n[redacted diagnostic line]\npeer [redacted MAC]")
 
     def test_invalid_package_and_shell_injection_never_write(self):
         for value in ("bad", "com.example/Component", "com.example.app; id",

@@ -17,4 +17,17 @@
 | WebView | `com.google.android.webview`, `com.mediatek.wwtv.webview` |
 | Мережеві компоненти | `com.android.networkstack.inprocess`, `com.android.networkstack.tethering.inprocess`, `com.android.networkstack.permissionconfig` |
 
-Більшість пакетів були увімкнені в знімку. Factory test уже був вимкнений у власника й захищений від нових змін toolkit до індивідуального аудиту запасного HOME. HDMI/CEC, HDR, Dolby, Cast і перемикання входів залежать від кількох застосунків та апаратних служб. Окремий точний ідентифікатор CEC не встановлено. Перевірте резолв штатного HOME і функції за [чеклістом відновлення](factory-reset-recovery.md). Машиночитний реєстр міститься в [описі пристрою](../../devices/mitv-moor2/device.json).
+### Доповнення захисту R04
+
+Грудневий знімок підтверджує наявність цих пакетів. Захист враховує їх можливий вплив на системні функції й інтеграції виробника. R04.1 підтвердив наявність усіх 51 захищених ID для user 0. П’ятдесят пакетів були ефективно увімкнені. Для `com.duokan.factorytest` зберігся наявний override disable-user. Роботу функцій не тестували.
+
+| Функція, яку потрібно зберегти | Додаткові захищені ID |
+| --- | --- |
+| Встановлення й завантаження застосунків | `com.google.android.packageinstaller`, `com.android.providers.downloads` |
+| Зберігання та індексування медіа | `com.android.providers.media`, `com.android.providers.media.module` |
+| Доступ до мереж із captive portal | `com.android.captiveportallogin` |
+| Служби Google, налаштування й партнерська інтеграція | `com.google.android.gsf`, `com.google.android.onetimeinitializer`, `com.google.android.partnersetup` |
+| ТБ-функції MediaTek і початкове налаштування | `com.mediatek.tv.service`, `com.mediatek.wwtv.setupwizard` |
+| Google TV Movies, збереження на прохання власника | `com.google.android.videos` |
+
+Google TV Movies (`com.google.android.videos`) мав стан explicit enabled. ADB також показав чинний WebView provider, зареєстровані TV-входи й увімкнений Bluetooth. Це спостереження за компонентами та конфігурацією. Factory test уже був вимкнений у власника й захищений від нових змін toolkit до індивідуального аудиту запасного HOME. HDMI/CEC, HDR, Dolby, Cast і перемикання входів залежать від кількох застосунків та апаратних служб. Окремий точний ідентифікатор CEC не встановлено. Перевірте резолв штатного HOME і функції за [чеклістом відновлення](factory-reset-recovery.md). Машиночитний реєстр міститься в [описі пристрою](../../devices/mitv-moor2/device.json).

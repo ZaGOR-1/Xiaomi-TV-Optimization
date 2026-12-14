@@ -2,8 +2,10 @@
 
 [Project home](../../README.md) · [English](../en/privacy.md) · [Українська](../uk/privacy.md)
 
-Start with an isolated TV segment and a trusted ADB path. Check optional streaming, analytics and recommendations against household needs. Keep Google TV HOME and protected services. Review account, recommendations, voice and app permissions in standard UI with the account owner's consent. Consider Apps Only Mode separately as a research item. [Network limits and checks](network-security.md)
+Start with an isolated TV segment and a trusted ADB path. Check optional streaming, analytics and recommendations against household needs. Keep Google TV HOME and protected services. Review account, recommendations, voice and app permissions in standard UI with the account owner's consent. The current recommendation is to keep normal HOME. The Apps Only Mode comparison is deferred. [Network limits and checks](network-security.md)
 
 For traffic research, collect only data necessary for a stated test, record time, network family and traffic direction, and keep raw files private. Attribute activity only after obtaining app-specific evidence. Use time-aligned device and network observations. A DNS block, lack of queries and an nftables counter each measure different parts of the path.
+
+The toolkit filters diagnostic stdout. It omits raw kernel lines, process arguments, DNS hostnames and route addresses. Account labels and common email, MAC and IPv4 patterns are redacted. Keep raw Android dumps, especially jobs and alarms, in a host directory with mode 0700 outside Git. Redirect them to files with `umask 077` and summarize selected fields. Android job tags can contain account identifiers even when the job is idle. Inspect any excerpt before sharing.
 
 Before publication, review tracked, untracked, staged and historical blobs. Remove device/network identifiers, account details, credentials, private endpoints, raw logs/configs/snapshots and archive or image metadata. Use documentation addresses and synthetic fixtures. Run a redacted secrets scan and check the first-commit allowlist manually. Rotate any credential already exposed, and escalate remote-history findings privately. [Security contact](../../SECURITY.md)
