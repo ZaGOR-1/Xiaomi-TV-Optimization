@@ -1,0 +1,18 @@
+# Illustrative fw4 sections. Adapt to an existing zone and verify IPv4 and IPv6.
+config redirect 'tv_dns_example'
+    option name 'TV DNS example'
+    option src 'tv_iot_example'
+    option src_dport '53'
+    option dest_port '53'
+    option proto 'tcp udp'
+    option target 'DNAT'
+    option family 'any'
+
+config rule 'tv_external_dns_example'
+    option name 'Reject forwarded DNS and DoT example'
+    option src 'tv_iot_example'
+    option dest 'wan'
+    option dest_port '53 853'
+    option proto 'tcp udp'
+    option target 'REJECT'
+    option family 'any'

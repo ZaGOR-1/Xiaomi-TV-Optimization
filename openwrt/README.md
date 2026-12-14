@@ -1,0 +1,11 @@
+# OpenWrt examples / Приклади OpenWrt
+
+[English network guide](../docs/en/network-security.md) · [Мережевий посібник](../docs/uk/network-security.md)
+
+The [illustrative UCI fragment](firewall.example.uci) assumes an existing `tv_iot_example` zone on an fw4 installation. The router must run dnsmasq locally and accept DNS from that zone; each address family needs verification. Audit existing rules and order, DNS loops, IPv6 and explicit client behavior before proposing deployment. The example has no real device or router configuration. Inspect generated rules with `fw4 print` during an authorized review. Keep reject rules scoped to forwarded traffic. To evaluate rollback in a future authorized deployment, preserve the original private UCI and firewall state, restore only the changed named sections, then recheck DNS and TV playback. Maintain a management route during firewall changes.
+
+Configure HTTPS DNS Proxy with separate Cloudflare and Quad9 instances via your installed release's UI. Point dnsmasq at their local listeners and enable OISD Big in AdBlock Fast as supported by that version. Check that DNS has a working upstream and leakage control for both families. Historical Xiaomi IP rules require independent destination validation. No destination block values are proposed here.
+
+[Демонстраційний фрагмент UCI](firewall.example.uci) припускає наявну зону `tv_iot_example` під fw4. На маршрутизаторі має працювати dnsmasq із доступом із цієї зони. Перевірте обидва сімейства IP, порядок чинних правил, DNS-петлі й поведінку клієнтів. Приклад не містить реальної конфігурації. Під час дозволеного огляду перегляньте згенеровані правила через `fw4 print`. Правила reject обмежуйте форвардингом. Перед майбутнім погодженим розгортанням приватно збережіть початкові UCI й firewall. Для відкату відновіть лише змінені іменовані секції й повторно перевірте DNS і відтворення. Під час змін зберігайте шлях адміністрування.
+
+Налаштуйте окремі Cloudflare і Quad9 instances HTTPS DNS Proxy у меню вашої версії. Спрямуйте dnsmasq до їхніх локальних listener і за підтримки версії додайте OISD Big в AdBlock Fast. Перевірте працездатність upstream і контроль витоків для обох сімейств. Історичні Xiaomi IP-правила потребують перевірки адрес. Конкретні адреси для блокування тут не пропонуються.

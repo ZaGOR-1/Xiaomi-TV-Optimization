@@ -1,0 +1,9 @@
+{
+  "mode": "selective",
+  "packages": [],
+  "animations": {
+    "window_animation_scale": "0.5",
+    "transition_animation_scale": "0.5",
+    "animator_duration_scale": "0.5"
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "mode": "observed",
+  "packages": [
+    "android.autoinstalls.config.xiaomi.amelie",
+    "com.amazon.amazonvideo.livingroom",
+    "com.android.dynsystem",
+    "com.android.printspooler",
+    "com.duokan.factorytest",
+    "com.google.android.apps.tv.dreamx",
+    "com.google.android.feedback",
+    "com.google.android.play.games",
+    "com.google.android.syncadapters.calendar",
+    "com.google.android.youtube.tvmusic",
+    "com.iqiyi.i18n.tv",
+    "com.mitv.tvhome.atv",
+    "com.mitv.tvhome.michannel",
+    "com.mitv.tvhome.mitvplus",
+    "com.mitv.tvhome.oemtab",
+    "com.miui.tv.analytics",
+    "com.netflix.ninja",
+    "com.xiaomi.mimusic2",
+    "com.xiaomi.statistic",
+    "com.xiaomi.tvqs.overseas",
+    "com.xiaomo.tv.milegal",
+    "com.xm.webcontent",
+    "fusion.android.tv.demo"
+  ],
+  "animations": {
+    "window_animation_scale": "0.5",
+    "transition_animation_scale": "0.5",
+    "animator_duration_scale": "0.5"
+  }
+}
