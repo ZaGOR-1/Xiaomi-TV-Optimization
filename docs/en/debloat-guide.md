@@ -32,6 +32,10 @@ Firmware RTM5.220609.003.1300 and user 0, MiTV-MOOR2. The 23 rows describe an ob
 
 A disabled package remains installed for user 0. Uninstalling removes it from that user’s installed inventory and has a different recovery procedure. The toolkit uses package state changes only. Treat the table as a historical record for one device.
 
+### R04.1 read-only review
+
+The December snapshot contained 132 installed packages. The later audit reported 23 disabled compared with 22 in that snapshot. R04.1 confirmed the same 23 disabled IDs on user 0, each with explicit state 3. All four optional streaming apps were already disabled. [Package audit and experiment gate](package-audit.md).
+
 ### Review and reverse one eligible change
 
 For an individually approved package from the Balanced profile, confirm it exists for user 0, check effective and explicit override states, and preserve both. Raw command shapes are `timeout 15s adb -s "$TV_SERIAL" shell pm disable-user --user 0 PACKAGE`, `pm list packages --user 0 -d` and `dumpsys package PACKAGE`. Verify the exact user-0 entry and functional impact. Invert a captured default state with `pm default-state --user 0 PACKAGE`, explicit enabled with `pm enable --user 0 PACKAGE`. Other states should generally be preserved. AOSP also defines `disable`, `disable-user` and `disable-until-used` for explicit states 2–4. Do not infer exact state from the disabled list. [Android 11 package shell command](https://android.googlesource.com/platform/frameworks/base/+/android11-release/services/core/java/com/android/server/pm/PackageManagerShellCommand.java)

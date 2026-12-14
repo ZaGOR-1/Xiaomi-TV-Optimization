@@ -7,9 +7,13 @@
   "protected": [
     "android",
     "com.android.bluetooth",
+    "com.android.captiveportallogin",
     "com.android.networkstack.inprocess",
     "com.android.networkstack.permissionconfig",
     "com.android.networkstack.tethering.inprocess",
+    "com.android.providers.downloads",
+    "com.android.providers.media",
+    "com.android.providers.media.module",
     "com.android.providers.settings",
     "com.android.providers.tv",
     "com.android.settings.intelligence",
@@ -22,18 +26,25 @@
     "com.google.android.apps.mediashell",
     "com.google.android.apps.tv.launcherx",
     "com.google.android.gms",
+    "com.google.android.gsf",
     "com.google.android.inputmethod.latin",
     "com.google.android.katniss",
     "com.google.android.marvin.talkback",
+    "com.google.android.onetimeinitializer",
+    "com.google.android.packageinstaller",
+    "com.google.android.partnersetup",
     "com.google.android.permissioncontroller",
     "com.google.android.tts",
     "com.google.android.tungsten.setupwraith",
     "com.google.android.tv.assistant",
     "com.google.android.tv.remote.service",
+    "com.google.android.videos",
     "com.google.android.webview",
     "com.google.android.youtube.tv",
     "com.mediatek.android.leanbacklauncher.partnercustomizer",
+    "com.mediatek.tv.service",
     "com.mediatek.tvinput",
+    "com.mediatek.wwtv.setupwizard",
     "com.mediatek.wwtv.webview",
     "com.mi.bluetooth",
     "com.mitv.ABUpdateStatus",
@@ -45,5 +56,74 @@
     "com.xiaomi.gtv.settings",
     "com.xiaomi.mitv.updateservice",
     "mitv.service"
-  ]
+  ],
+  "historical_baseline": {
+    "observed_on": "2026-12-14",
+    "sources": [
+      "December Performance and Deep Audits",
+      "Phase 06.1 read-only audit"
+    ],
+    "android": "11",
+    "platform": "m7632",
+    "kernel": "4.19.116++",
+    "security_patch": "2023-05-05",
+    "abi": [
+      "armeabi-v7a",
+      "armeabi"
+    ],
+    "mem_total_kib": 1830516,
+    "zram_capacity_mib": 600,
+    "bootloader": "locked",
+    "verified_boot": "green",
+    "selinux": "Enforcing"
+  },
+  "live_baseline": {
+    "observed_on": "2026-12-14",
+    "phase": "R04.1",
+    "user": 0,
+    "build_verified": true,
+    "android": "11",
+    "platform": "m7632",
+    "kernel": "4.19.116++",
+    "security_patch": "2023-05-05",
+    "abi": [
+      "armeabi-v7a",
+      "armeabi"
+    ],
+    "bootloader": "locked",
+    "verified_boot": "green",
+    "selinux": "Enforcing",
+    "installed": 132,
+    "enabled": 109,
+    "disabled": 23,
+    "system_packages": 130,
+    "third_party_packages": 2,
+    "home_activity": "com.google.android.apps.tv.launcherx/.home.HomeActivity",
+    "launcher_version": "1.0.1022477184",
+    "mem_total_kib": 1830516,
+    "zram_capacity_mib": 600
+  },
+  "reboot_validation": {
+    "phase": "R07/R08",
+    "observed_on": "2026-12-14",
+    "method": "one owner-performed normal system restart",
+    "boot_session_changed": true,
+    "firmware_matched": true,
+    "package_lists_matched": {
+      "installed": 132,
+      "enabled": 109,
+      "disabled": 23
+    },
+    "home_activity": "com.google.android.apps.tv.launcherx/.home.HomeActivity",
+    "animation_scales": {
+      "window_animation_scale": "0.5",
+      "transition_animation_scale": "0.5",
+      "animator_duration_scale": "0.5"
+    },
+    "private_dns": {
+      "mode": null,
+      "specifier": null
+    },
+    "factory_reset": "not_run"
+  }
 }

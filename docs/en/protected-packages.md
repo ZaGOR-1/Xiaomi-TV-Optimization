@@ -17,4 +17,17 @@ Identifiers were present in the 14 December package inventory on MiTV-MOOR2 / RT
 | WebView | `com.google.android.webview`, `com.mediatek.wwtv.webview` |
 | Networking | `com.android.networkstack.inprocess`, `com.android.networkstack.tethering.inprocess`, `com.android.networkstack.permissionconfig` |
 
-Most listed packages were enabled in the snapshot. The factory test package was already disabled in the owner state and remains protected against new toolkit changes pending an individual HOME fallback audit. HDMI/CEC, HDR, Dolby, Cast and input switching span multiple apps and hardware services. A separate exact CEC package ID has not been established. Check stock HOME resolution and test the functions directly following the [recovery checklist](factory-reset-recovery.md). Machine-readable registry lives in the [device record](../../devices/mitv-moor2/device.json).
+### R04 protection additions
+
+The December snapshot confirms these identifiers were installed. Protection is precautionary for the platform roles and vendor integrations below. R04.1 confirmed that all 51 protected package IDs were installed for user 0. Fifty were effectively enabled. The remaining package, `com.duokan.factorytest`, retained its existing disable-user override. Functional behavior remains unverified.
+
+| Function to preserve | Additional protected IDs |
+| --- | --- |
+| App installation and download path | `com.google.android.packageinstaller`, `com.android.providers.downloads` |
+| Media storage and indexing | `com.android.providers.media`, `com.android.providers.media.module` |
+| Captive portal access | `com.android.captiveportallogin` |
+| Google services, setup and partner integration | `com.google.android.gsf`, `com.google.android.onetimeinitializer`, `com.google.android.partnersetup` |
+| MediaTek TV and initial setup | `com.mediatek.tv.service`, `com.mediatek.wwtv.setupwizard` |
+| Google TV Movies, retained by owner request | `com.google.android.videos` |
+
+Google TV Movies (`com.google.android.videos`) was explicitly enabled. ADB also reported the current WebView provider, registered TV inputs and enabled Bluetooth. These observations support component presence and configuration. The factory test package was already disabled in the owner state and remains protected against new toolkit changes pending an individual HOME fallback audit. HDMI/CEC, HDR, Dolby, Cast and input switching span multiple apps and hardware services. A separate exact CEC package ID has not been established. Check stock HOME resolution and test the functions directly following the [recovery checklist](factory-reset-recovery.md). Machine-readable registry lives in the [device record](../../devices/mitv-moor2/device.json).

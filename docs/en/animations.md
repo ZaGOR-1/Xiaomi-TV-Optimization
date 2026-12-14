@@ -2,7 +2,7 @@
 
 [Project home](../../README.md) · [English](../en/animations.md) · [Українська](../uk/animations.md)
 
-The 14 December Deep Audit read `1.0 / 1.0 / null` in window / transition / animator order. The owner's reported later target is `0.5 / 0.5 / 0.5`. R01 did not re-read the live values. Save a fresh [baseline](backup-restore.md) and check all three keys.
+The 14 December Deep Audit read `1.0 / 1.0 / null` in window / transition / animator order. The owner's reported later target is `0.5 / 0.5 / 0.5`. R04.1 observed those values, and R07/R08 confirmed all three persisted after restart. Save a fresh [baseline](backup-restore.md) and check all three keys.
 
 ```bash
 for key in window_animation_scale transition_animation_scale animator_duration_scale; do

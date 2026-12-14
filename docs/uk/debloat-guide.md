@@ -32,6 +32,10 @@ Firmware RTM5.220609.003.1300, user 0, MiTV-MOOR2. 23 рядки відтвор�
 
 Вимкнений пакет залишається встановленим для user 0. Видалення прибирає пакет із переліку встановлених для цього користувача й потребує іншого відновлення. Toolkit змінює лише стан пакета. Таблиця описує історію одного пристрою.
 
+### Огляд R04.1 у режимі читання
+
+У грудневому знімку було 132 встановлені пакети. Пізніший аудит повідомив про 23 вимкнені, у знімку їх було 22. R04.1 підтвердив для user 0 ті самі 23 вимкнені ID, усі з явним станом 3. Чотири необов’язкові streaming-застосунки вже були вимкнені. [Аудит пакетів і умови експериментів](package-audit.md).
+
 ### Перевірка й відкат однієї допустимої зміни
 
 Для індивідуально погодженого пакета з профілю Balanced перевірте наявність у user 0, ефективний стан і точний override. Збережіть обидва. Відповідні команди — `timeout 15s adb -s "$TV_SERIAL" shell pm disable-user --user 0 PACKAGE`, `pm list packages --user 0 -d` і `dumpsys package PACKAGE`. Звірте запис user 0 і вплив на функції. Для початкового default виконайте `pm default-state --user 0 PACKAGE`, для explicit enabled — `pm enable --user 0 PACKAGE`. Інші стани зазвичай зберігають. AOSP також визначає `disable`, `disable-user` та `disable-until-used` для явних станів 2–4. Список вимкнених не визначає точний override. [Команда пакетів Android 11](https://android.googlesource.com/platform/frameworks/base/+/android11-release/services/core/java/com/android/server/pm/PackageManagerShellCommand.java)

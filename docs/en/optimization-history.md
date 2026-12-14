@@ -13,12 +13,17 @@
 | Owner baseline, R01 brief | Same device and firmware | Owner-reported 0.5 scales and stock launcher remains default. 23 packages agree with the Phase 06.1 report. Recheck before applying. |
 | Router observations, R01 brief | Xiaomi AX3000T / OpenWrt version unknown | Owner-reported DNS and firewall evidence. Original counters/configuration unavailable. Treat as historical. |
 | R01 verification | Linux host / mocked Android | Existing snapshot verified and source details summarized. No live state collection or reset rehearsal. |
+| R04, 2026-12-14 | December captures on the documented firmware | Rechecked installed inventory, historical disabled set and upstream overlap. The physical connection timed out. Updated the protected policy and separated RSS from PSS in the published metrics. See [package audit](package-audit.md). |
+| R04.1, 2026-12-14 | MiTV-MOOR2 / RTM5.220609.003.1300, read-only | Captured 132 installed, 109 enabled, and 23 disabled with the same IDs as Phase 06.1. Stock HOME resolved. Three short CPU windows at stock HOME and a runtime snapshot recorded current state. See [package audit](package-audit.md) and [performance](performance.md). |
+| R05, 2026-12-14 | Same target, stock HOME and no reported media session | Five normal-mode samples and a launcher service review. Apps Only Mode comparison deferred. See [performance](performance.md). |
+| R06, 2026-12-14 | OpenWrt 25.12.6, documented TV firmware | Router and host DNS results agreed for three names. The TV system-resolver probe showed the same success/failure pattern. A bounded HOME socket series showed public Google peers. Rule deltas and registry ownership were recorded with attribution limits. No new filter candidate. |
+| R07/R08, 2026-12-14 | MiTV-MOOR2 / RTM5.220609.003.1300 | One owner-performed normal restart. The boot session changed. Exact installed, enabled and disabled lists, stock HOME, animation scales and Private DNS matched. Factory Reset was not run. |
 
 ### Missing evidence
 
 - The 1 and 14 November 2026 TV-specific research records and `mitv-moor2-baseline-v2.tar.gz` were unavailable in the searched locations.
 - Original router observations, raw DNS tests, storage sample near 9.4 GiB and comparable before/after runs were unavailable.
-- Current package overrides, exact disable timestamps, post-animation raw output, active HOME resolution, HDR/Dolby/Cast/hardware validation and a complete factory reset rehearsal remain unverified for R01.
+- R04.1 captured current user-0 overrides, the three animation values and active HOME resolution. Exact disable timestamps, physical HDR/Dolby/Cast and other hardware tests, and a complete factory reset rehearsal remain unverified.
 - The `dumpsys dnsresolver` failure was owner-reported. The historical launcher audit checked connectivity fields only and found no private DNS matches.
 
 The underlying captures remain in the owner's private archive. See the [launcher decision](launcher-research.md) and [package registry](debloat-guide.md) for conclusions carried forward.
