@@ -13,3 +13,5 @@
 See [performance measurements](performance.md) and [troubleshooting](troubleshooting.md).
 
 R06 observed DNS filtering on the tested resolvers and a TV socket sample. Router-wide counters, shared provider ranges and encrypted ports leave per-app attribution and IPv6 bypass unresolved. [Network audit](network-security.md).
+
+A normal restart can temporarily interrupt TCP ADB. Confirm the approved device identity and boot session before comparing snapshots. Wait for background work to settle before collecting HOME measurements. Factory Reset recovery and long-term stability require separate verification.

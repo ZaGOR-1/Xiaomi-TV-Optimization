@@ -43,3 +43,7 @@ These manual tests are for a separately approved device session. Record pass, fa
 | Third-party media | Open each household app, including Jellyfin if installed, and test a representative stream or file. | Record relevant app versions and playback errors. |
 | System settings and app installation | Open Settings, verify key controls, and install a separately approved test app through the Play Store if that test is authorized. | Record installer transaction status. |
 | System update availability | Check availability in the system menu. | Record firmware and result. Installation requires its own approval. |
+
+For reboot acceptance, compare exact package lists, HOME, animation scales and Private DNS after a manual restart. After the performance series, record the owner’s result for HOME and D-pad, Home/Back/Settings buttons, Bluetooth remote, YouTube, third-party media, Play Store, Assistant, Chromecast, HDMI, HDMI-CEC, audio, Dolby, HDR, Wi-Fi, standby/wake, system settings and the update screen. Use NOT RUN for unavailable equipment and leave system updates uninstalled.
+
+In R07/R08 the owner reported normal operation overall after restart. Individual checklist results were unavailable, so manual functional acceptance remains PARTIAL.

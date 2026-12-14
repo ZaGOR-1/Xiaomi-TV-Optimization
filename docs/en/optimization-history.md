@@ -17,6 +17,7 @@
 | R04.1, 2026-12-14 | MiTV-MOOR2 / RTM5.220609.003.1300, read-only | Captured 132 installed, 109 enabled, and 23 disabled with the same IDs as Phase 06.1. Stock HOME resolved. Three short CPU windows at stock HOME and a runtime snapshot recorded current state. See [package audit](package-audit.md) and [performance](performance.md). |
 | R05, 2026-12-14 | Same target, stock HOME and no reported media session | Five normal-mode samples and a launcher service review. Apps Only Mode comparison deferred. See [performance](performance.md). |
 | R06, 2026-12-14 | OpenWrt 25.12.6, documented TV firmware | Router and host DNS results agreed for three names. The TV system-resolver probe showed the same success/failure pattern. A bounded HOME socket series showed public Google peers. Rule deltas and registry ownership were recorded with attribution limits. No new filter candidate. |
+| R07/R08, 2026-12-14 | MiTV-MOOR2 / RTM5.220609.003.1300 | One owner-performed normal restart. The boot session changed. Exact installed, enabled and disabled lists, stock HOME, animation scales and Private DNS matched. Factory Reset was not run. |
 
 ### Missing evidence
 

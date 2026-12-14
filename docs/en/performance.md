@@ -40,3 +40,19 @@ On 14 December 2026, stock HOME remained foreground, the display was on and no m
 The `gfxinfo framestats` output provided retained frame history. Its two cumulative p95 values were 18 ms, with no valid profiled rows inside the measured HOME windows. No navigation responsiveness score can be derived from this capture. The Apps Only Mode comparison is **DEFERRED**. [Stock launcher assessment](package-audit.md).
 
 Collect at least three matching samples per condition. Record boot age, update activity, display mode, HDMI input, workload, account state, versions and network conditions. After updates settle, sample idle HOME at a fixed interval, then repeat during the same fixed video or navigation sequence. Use `performance` for each sample and `deep-audit` for process states, buffer sizes and a count of lines from a bounded kernel capture. Read successive CPU counters or `top` samples to estimate busy fraction. Report medians and range, PSS and thermals alongside load. Track perceived navigation separately. Collect output in a private directory. The historical material lacks controlled before/after data. See the [benchmark worksheet](../../benchmarks/README.md).
+
+## R07/R08 restart observation
+
+One owner-performed restart preserved all 132 installed, 109 enabled and 23 disabled package IDs, stock HOME, animation scales and Private DNS keys. Both HOME series used five short CPU windows with memory reads between them. The pre-restart measurement started near five hours of uptime. The post-restart series started after five minutes of uptime and a further 30-second HOME stabilization. The display was on and MediaSession reported zero sessions around each series.
+
+| Metric (median unless noted) | Before restart | After restart |
+| --- | ---: | ---: |
+| Aggregate CPU busy excluding iowait | 26.69% | 2.92% |
+| MemAvailable (KiB) | 963,316 | 947,444 |
+| Main launcher PSS / RSS (KiB) | 82,409 / 224,676 | 72,456 / 239,044 |
+| Main Play Services PSS / RSS (KiB) | 113,821 / 262,056 | 125,746 / 281,920 |
+| Physical ZRAM memory (B) | 21,606,400 | 8,605,696 |
+| Swap used (KiB) | 140,200 | 45,312 |
+| CPU temperature (end of each series) | 50°C | 50°C |
+
+The normal HOME workload was observed, but uptime and background state differed. The lower post-restart CPU busy and swap figures describe this short session. They do not establish a lasting improvement or a cause. Use per-window CPU time and process observations alongside load. Factory Reset, Apps Only Mode, and alternative launchers were outside this validation.

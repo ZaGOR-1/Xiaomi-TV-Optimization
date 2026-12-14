@@ -102,5 +102,28 @@
     "launcher_version": "1.0.1022477184",
     "mem_total_kib": 1830516,
     "zram_capacity_mib": 600
+  },
+  "reboot_validation": {
+    "phase": "R07/R08",
+    "observed_on": "2026-12-14",
+    "method": "one owner-performed normal system restart",
+    "boot_session_changed": true,
+    "firmware_matched": true,
+    "package_lists_matched": {
+      "installed": 132,
+      "enabled": 109,
+      "disabled": 23
+    },
+    "home_activity": "com.google.android.apps.tv.launcherx/.home.HomeActivity",
+    "animation_scales": {
+      "window_animation_scale": "0.5",
+      "transition_animation_scale": "0.5",
+      "animator_duration_scale": "0.5"
+    },
+    "private_dns": {
+      "mode": null,
+      "specifier": null
+    },
+    "factory_reset": "not_run"
   }
 }

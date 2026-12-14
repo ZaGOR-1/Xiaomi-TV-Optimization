@@ -2,6 +2,8 @@
 
 [Project home](../../README.md) · [English](../en/factory-reset-recovery.md) · [Українська](../uk/factory-reset-recovery.md)
 
+R07/R08 confirmed persistence after a normal restart on the documented firmware. Reinstalling apps, restoring accounts, and the complete Factory Reset recovery procedure remain untested on the physical TV. Start with a fresh snapshot after any future reset.
+
 Use this runbook after a planned reset. The full workflow is documented and awaits a physical end-to-end reset rehearsal. Package availability and firmware can change. A TV reset leaves the separate OpenWrt router running with its own configuration. ADB inspection snapshots cannot restore Google Account sign-in, DRM credentials or private app data. Keep access to official account recovery and legitimate app sources.
 
 | Step | Action and acceptance check |
