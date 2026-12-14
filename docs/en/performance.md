@@ -13,6 +13,8 @@ Source is the 14 December 2026 Performance Audit at 17:12 and Deep Audit at 17:1
 | Load / kernel | Performance load 63.52 / 63.11 / 50.05. Deep load 61.53 / 62.35 / 52.17, with 61 D-state entries in the process slice. Linux 4.19.116++ and recurrent vendor local dimming messages. The D-state contribution is plausible; causation and log overhead remain unmeasured. |
 | Storage | ~9.4 GiB free is owner-reported. Original `df` output unavailable. Re-measure `/data`. |
 
+CPU utilization measures processor time in a sampling window. Load Average describes runnable and uninterruptible work over time. RSS counts a process’s resident pages, while PSS apportions its shared pages. MemAvailable estimates system memory available to new work. Logical swap use counts swapped data. The ZRAM total-memory field measures RAM occupied by compressed storage and its overhead.
+
 ## Live R04.1 spot measurements
 
 On 14 December 2026, the stock HOME activity was resumed before and after sampling. The display was on and MediaSession reported zero sessions at both checks. The boot age was about 4 hours 6 minutes. Three 6.08-second `/proc/stat` windows showed aggregate CPU idle of 75.29%, 77.81% and 77.59%, with load near 62. A process snapshot had 60 D-state entries. This describes one observed session and does not establish CPU saturation or a performance gain.

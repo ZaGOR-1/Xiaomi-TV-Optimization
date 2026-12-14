@@ -2,7 +2,7 @@
 
 [Головна](../../README.uk.md) · [English](../en/animations.md) · [Українська](../uk/animations.md)
 
-Deep Audit від 14 грудня зафіксував `1.0 / 1.0 / null` для window / transition / animator. Власник повідомив про пізніший цільовий стан `0.5 / 0.5 / 0.5`. У R01 значення повторно на TV не зчитували. Збережіть свіжий [baseline](backup-restore.md) і перевірте три ключі.
+Deep Audit від 14 грудня зафіксував `1.0 / 1.0 / null` для window / transition / animator. Власник повідомив про пізніший цільовий стан `0.5 / 0.5 / 0.5`. R04.1 зчитав ці значення на TV, а R07/R08 підтвердив збереження всіх трьох після перезавантаження. Збережіть свіжий [baseline](backup-restore.md) і перевірте три ключі.
 
 ```bash
 for key in window_animation_scale transition_animation_scale animator_duration_scale; do
