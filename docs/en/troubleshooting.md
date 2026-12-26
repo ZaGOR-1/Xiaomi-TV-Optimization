@@ -10,3 +10,7 @@
 6. **Unexpected CPU or memory.** Wait for official updates to settle and repeat a comparable [benchmark](performance.md). Check D-state and load interpretation in [known issues](known-issues.md).
 
 When seeking help, share model, firmware, sanitized error text, test outcome and already attempted rollback. Remove addresses, serial identifiers, account details and raw log excerpts with private data.
+
+## Full audit on Windows
+
+Use PowerShell 7 and confirm that the explicit serial is ready in `adb devices -l`. An offline or unauthorized transport stops the complete audit. For an ACL error, choose a new report path in a directory that only your user, SYSTEM and Administrators can access. For a filesystem error, choose a private local NTFS directory. If the report records permission or format limitations, keep the status and reason with the capture. See the [full audit workflow](full-audit.md).

@@ -2,7 +2,7 @@
 
 [Українська](README.uk.md)
 
-A bilingual guide and Linux toolkit for diagnosing performance, reviewing optional apps, reducing avoidable network traffic and recovering a stock Xiaomi Google TV. It keeps the stock Google TV Launcher and factory boot chain and requires no root. The toolkit leaves firmware, APK installation and router configuration to their official tools. v0.2.0 is a pre-release for the verified device baseline and recovery documentation.
+A bilingual guide and toolkit for auditing, diagnosing and recovering a stock Xiaomi Google TV. It keeps the stock launcher and factory boot chain and requires no root. v0.3.0 adds read-only audit and diagnostics for Windows 11 PowerShell 7 and Linux. The confirmed optimization profile is unchanged.
 
 | Target | Status |
 | --- | --- |
@@ -11,7 +11,7 @@ A bilingual guide and Linux toolkit for diagnosing performance, reviewing option
 | Scripts | Read-only diagnostics and one-operation writes with dry-run by default, tested on mocks |
 | Factory Reset | Reboot persistence PASS. Physical functional acceptance PARTIAL. End-to-end Factory Reset recovery NOT RUN. |
 
-Open a terminal in your local checkout. Use Android SDK Platform Tools and Python 3.10+ on Linux. [Connect over ADB](docs/en/adb-setup.md) and set `TV_SERIAL` in the same terminal to the authorized transport serial. Create a [private baseline](docs/en/backup-restore.md) before changing any setting.
+Use the [full audit workflow](docs/en/full-audit.md) to capture and compare reports. The December 26 reference has 134 installed, 111 enabled and the same 23 disabled packages. Create a [private snapshot](docs/en/backup-restore.md) before an approved change. Find the report via `--show-saved-path`.
 
 ```bash
 python3 scripts/tv_toolkit.py preview conservative

@@ -47,3 +47,9 @@ These manual tests are for a separately approved device session. Record pass, fa
 For reboot acceptance, compare exact package lists, HOME, animation scales and Private DNS after a manual restart. After the performance series, record the owner’s result for HOME and D-pad, Home/Back/Settings buttons, Bluetooth remote, YouTube, third-party media, Play Store, Assistant, Chromecast, HDMI, HDMI-CEC, audio, Dolby, HDR, Wi-Fi, standby/wake, system settings and the update screen. Use NOT RUN for unavailable equipment and leave system updates uninstalled.
 
 In R07/R08 the owner reported normal operation overall after restart. Individual checklist results were unavailable, so manual functional acceptance remains PARTIAL.
+
+## Owner-reported functional acceptance on December 26
+
+**14 PASS, 0 FAIL, 6 NOT TESTED.** The owner passed stock HOME and responsiveness, remote buttons, Bluetooth remote, Assistant and voice search, YouTube playback and seeking, Play Store, Lampa, TorrServe, HDMI input switching, TV sound, network connectivity, standby and wake, system settings and the firmware update screen. Max / WBD Stream, Chromecast, actual HDMI-CEC operation, ARC/eARC, Dolby Audio and HDR / Dolby Vision remain NOT TESTED.
+
+These outcomes were supplied separately from the automated audit. The live JSON correctly shows manual checks as NOT TESTED because the run had no `--acceptance` file. Use the [acceptance template](../../examples/acceptance.example.json) to record the functions you actually exercised.

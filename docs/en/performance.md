@@ -58,3 +58,11 @@ One owner-performed restart preserved all 132 installed, 109 enabled and 23 disa
 | CPU temperature (end of each series) | 50°C | 50°C |
 
 The normal HOME workload was observed, but uptime and background state differed. The lower post-restart CPU busy and swap figures describe this short session. They do not establish a lasting improvement or a cause. Use per-window CPU time and process observations alongside load. Factory Reset, Apps Only Mode, and alternative launchers were outside this validation.
+
+## Final Windows acceptance on December 26
+
+The owner-supplied five six-second windows yielded busy percentages of 1.60, 2.92, 1.85, 2.10 and 3.37. Median was 2.10%, mean 2.37% and I/O wait 0%. The earlier live report used three two-second windows. These are observations under different collection conditions.
+
+RAM was 1,830,516 KiB total and 927,360 KiB available. ZRAM capacity, logical bytes, compressed bytes and physical bytes were 629,145,600, 60,456,960, 10,164,156 and 10,993,664 respectively. CPU temperature was 50 °C with thermal status 0. One-minute load was 61.76 with 61 D-state processes and 62 D-state threads. There were 93 registered jobs and 19 pending alarm batches.
+
+Read-only PSI probes use `/proc/pressure/cpu`, `memory` and `io` when available to the ADB shell. The averages describe stalled time over 10, 60 and 300 seconds. Totals are microseconds. System-wide CPU `full` is undefined as a pressure signal and may appear as a compatibility zero. A missing or denied probe yields no value. A successful bounded crash sample can be empty. The final owner report recorded the crash reading as UNAVAILABLE, so that report cannot establish an empty sample. [Kernel PSI documentation](https://docs.kernel.org/accounting/psi.html) · [Android logcat documentation](https://developer.android.com/tools/logcat)

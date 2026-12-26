@@ -2,7 +2,6 @@
 """Inspect one authorized Android TV and selectively manage reviewed settings."""
 
 import argparse
-import fcntl
 import hashlib
 import json
 import os
@@ -13,6 +12,12 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
+from audit_report import (
+    CommandError, add_commands, audit_command, command_reason, comparison_command, sanitize_diagnostic, version,
+)
+
+from private_output import check_windows_acl, new_destination, private_directory
+
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+")
 SERIAL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:\[\]%-]{0,127}")
@@ -21,18 +26,6 @@ PACKAGE_HEADER = re.compile(r"^  Package \[([^\]]+)\]", re.M)
 USER_ZERO = re.compile(r"^    User 0: (.*)$", re.M)
 ANIMATIONS = ("window_animation_scale", "transition_animation_scale", "animator_duration_scale")
 ANIMATION_VALUE = re.compile(r"(?:[0-9]{1,4}(?:\.[0-9]{1,8})?|\.[0-9]{1,8})")
-TERMINAL_ESCAPE = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))")
-CONTROL_CHARACTER = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]")
-PRIVATE_DIAGNOSTIC_FIELD = re.compile(
-    r"(?i)\baccount\s*\{|\b(?:account(?:name|id|email)?|email|user(?:name|_id)|"
-    r"serial(?:no|number)?|ssid|bssid|(?:api[_-]?)?token|password|passwd)\b\s*[:=]"
-)
-ACCOUNT_ADDRESS = re.compile(
-    r"(?i)[\w.!#$%&'*+/=?^\x60{|}~+-]+(?:@|%40|\\u0040)"
-    r"[\w-]+(?:\.[\w-]+)*"
-)
-MAC_ADDRESS = re.compile(r"(?i)(?<![\w:])(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}(?![\w:])")
-IP_ADDRESS = re.compile(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])")
 PROFILES = {
     "conservative": "selective",
     "balanced": "selective",
@@ -143,19 +136,27 @@ def load_profile(name):
 
 
 class Adb:
-    def __init__(self, serial):
+    def __init__(self, serial, timeout=15):
         require(SERIAL.fullmatch(serial), "Invalid ADB serial")
         self.serial = serial
+        require(10 <= timeout <= 20, "ADB timeout must be 10�20 seconds")
+        self.timeout = timeout
         self.transport = None
 
     def run(self, *args):
         selector = ["-s", self.serial] if self.transport is None else ["-t", self.transport]
         result = subprocess.run(
             ["adb", *selector, *args], capture_output=True, text=True,
-            encoding="utf-8", errors="replace", timeout=15, check=False,
+            encoding="utf-8", errors="replace", timeout=self.timeout, check=False,
         )
-        if result.returncode or result.stderr.strip():
-            raise ValueError(f"ADB {args[0]} failed or returned diagnostics")
+        if result.returncode or result.stderr.strip() or (
+            args[0] == "shell" and re.match(
+                r"(?i)^(?:Error:|Permission (?:denied|denial)\b|Security exception:|"
+                r"Can.t find service:|Unknown command:|logcat:)",
+                result.stdout.lstrip()
+            )
+        ):
+            raise CommandError(command_reason(result.stdout + "\n" + result.stderr))
         return result.stdout
 
     def pin_transport(self):
@@ -203,21 +204,9 @@ class Adb:
         require(package_id(package), "Invalid package ID")
         require(package in self.packages(), f"Package unavailable for user 0: {package}")
         dump = self.run("shell", "dumpsys", "package", package)
-        sections = re.split(r"^(\S[^\n]*:)\n", dump, flags=re.M)
-        active = [body for title, body in zip(sections[1::2], sections[2::2])
-                  if title == "Packages:"]
-        require(len(active) == 1, "Cannot identify the active Packages section")
-        section = active[0]
-        blocks = PACKAGE_HEADER.split(section)
-        rows = [row for name, block in zip(blocks[1::2], blocks[2::2])
-                if name == package for row in USER_ZERO.findall(block)]
-        require(len(rows) == 1, "Cannot determine explicit user-0 package state")
-        fields = rows[0].split()
-        states = [field.removeprefix("enabled=") for field in fields
-                  if field.startswith("enabled=")]
-        require("installed=true" in fields and len(states) == 1 and states[0] in {"0", "1", "2", "3", "4"},
-                "Invalid explicit user-0 package state")
-        return int(states[0])
+        state = package_details(dump, {package}).get(package, {}).get("override")
+        require(state is not None, "Invalid explicit user-0 package state")
+        return state
 
     def animation(self, key):
         require(key in ANIMATIONS, "Invalid animation setting")
@@ -249,6 +238,29 @@ class Adb:
         }
 
 
+def package_details(dump, names):
+    sections = re.split(r"^(\S[^\n]*:)\n", dump, flags=re.M)
+    active = [body for title, body in zip(sections[1::2], sections[2::2])
+              if title == "Packages:"]
+    require(len(active) == 1, "Cannot identify the active Packages section")
+    blocks = PACKAGE_HEADER.split(active[0])
+    results = {}
+    for name, block in zip(blocks[1::2], blocks[2::2]):
+        if name not in names:
+            continue
+        require(name not in results, "Duplicate active package")
+        rows = USER_ZERO.findall(block)
+        fields = rows[0].split() if len(rows) == 1 else []
+        states = [field.removeprefix("enabled=") for field in fields if field.startswith("enabled=")]
+        versions = re.findall(r"^    versionCode=([0-9]+)(?: |$)", block, re.M)
+        results[name] = {
+            "override": int(states[0]) if "installed=true" in fields and len(states) == 1
+            and states[0] in {"0", "1", "2", "3", "4"} else None,
+            "version_code": int(versions[0]) if len(versions) == 1 else None,
+        }
+    return results
+
+
 def utc():
     return datetime.now(timezone.utc).isoformat()
 
@@ -258,12 +270,18 @@ def encoded(record):
 
 
 def durable_write(path, data):
-    with tempfile.NamedTemporaryFile(dir=path.parent) as handle:
-        handle.write(data)
-        handle.flush()
-        os.fsync(handle.fileno())
+    fd, temporary = tempfile.mkstemp(dir=path.parent)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            if os.name == "nt":
+                check_windows_acl(Path(temporary), directory=False)
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
         # Publish a complete record without replacing any previous evidence.
-        os.link(handle.name, path)
+        os.link(temporary, path)
+    finally:
+        os.unlink(temporary)
 
 
 def sync_dir(path):
@@ -275,13 +293,15 @@ def sync_dir(path):
 
 
 def write_snapshot(path, baseline):
-    path.mkdir(mode=0o700)
-    payload = encoded(baseline)
-    durable_write(path / "baseline.json", payload)
-    digest = hashlib.sha256(payload).hexdigest()
-    durable_write(path / "SHA256SUMS", (digest + "  baseline.json\n").encode())
-    sync_dir(path)
-    sync_dir(path.parent)
+    path = new_destination(path)
+    with private_directory(path, create=True):
+        payload = encoded(baseline)
+        durable_write(path / "baseline.json", payload)
+        digest = hashlib.sha256(payload).hexdigest()
+        durable_write(path / "SHA256SUMS", (digest + "  baseline.json\n").encode())
+        if os.name != "nt":
+            sync_dir(path)
+            sync_dir(path.parent)
     return digest
 
 
@@ -425,19 +445,6 @@ def profile_verify(adb, name):
     return 0 if okay else 1
 
 
-def sanitize_diagnostic(text):
-    text = CONTROL_CHARACTER.sub("", TERMINAL_ESCAPE.sub("", text))
-    lines = []
-    for line in text.splitlines():
-        if PRIVATE_DIAGNOSTIC_FIELD.search(line):
-            lines.append("[redacted diagnostic line]")
-        else:
-            line = ACCOUNT_ADDRESS.sub("[redacted account]", line)
-            line = MAC_ADDRESS.sub("[redacted MAC]", line)
-            lines.append(IP_ADDRESS.sub("[redacted IPv4]", line))
-    return "\n".join(lines)
-
-
 def diagnostic_summary(name, output):
     if name == "kernel-recent":
         return f"Bounded kernel capture: {len(output.splitlines())} lines. Log text omitted."
@@ -470,10 +477,13 @@ def diagnostics(adb, commands):
 
 def parser():
     cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--version", action="version", version=version)
     sub = cli.add_subparsers(dest="command", required=True)
     for name in ("connectivity", "inventory", "packages", "snapshot", "performance",
                  "deep-audit", "network", "verify-profile", "change", "rollback"):
-        sub.add_parser(name, allow_abbrev=False).add_argument("--serial", required=True)
+        command = sub.add_parser(name, allow_abbrev=False)
+        command.add_argument("--serial", required=True)
+        command.add_argument("--timeout", type=int, choices=range(10, 21), default=15)
     sub.choices["snapshot"].add_argument("directory", type=Path)
     sub.add_parser("verify-snapshot").add_argument("directory", type=Path)
     sub.add_parser("validate-profiles")
@@ -488,6 +498,7 @@ def parser():
     change_cli.add_argument("--apply", action="store_true")
     sub.choices["rollback"].add_argument("journal", type=Path)
     sub.choices["rollback"].add_argument("--apply", action="store_true")
+    add_commands(sub)
     return cli
 
 
@@ -505,8 +516,14 @@ def main():
             verify_snapshot(args.directory)
             print("Snapshot checksum matches")
             return 0
-        adb = Adb(args.serial)
+        if args.command == "compare-baseline":
+            return comparison_command(args, sys.modules[__name__])
+        if args.command in {"change", "rollback"} and args.apply:
+            require(sys.platform.startswith("linux"), "Applied changes and rollback require Linux")
+        adb = Adb(args.serial, args.timeout)
         require(adb.run("get-state").strip() == "device", "ADB transport is not ready")
+        if args.command == "full-audit":
+            return audit_command(adb, args, sys.modules[__name__])
         if args.command == "connectivity":
             print("ADB transport ready")
         elif args.command == "inventory":
@@ -525,19 +542,29 @@ def main():
             operation = change if args.command == "change" else rollback
             if args.apply:
                 # One local Unix account serializes writes across its toolkit processes.
+                import fcntl
+
                 lock_dir = Path.home() / ".local/state/xiaomi-tv-optimization"
                 lock_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
                 with (lock_dir / "write.lock").open("ab") as lock:
                     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     adb.pin_transport()
-                    operation(adb, args)
+                    if args.command == "rollback":
+                        with private_directory(args.journal) as journal:
+                            args.journal = journal
+                            operation(adb, args)
+                    else:
+                        operation(adb, args)
             else:
                 operation(adb, args)
         else:
             return diagnostics(adb, {
                 "performance": PERFORMANCE, "deep-audit": DEEP, "network": NETWORK,
             }[args.command])
-    except (ValueError, OSError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
+    except KeyboardInterrupt:
+        print("Interrupted. If a write was attempted, inspect its private journal.", file=sys.stderr)
+        return 130
+    except (ValueError, OSError, KeyError, TypeError, AttributeError, subprocess.TimeoutExpired) as error:
         if isinstance(error, subprocess.TimeoutExpired):
             message = "ADB command timed out. If a write was attempted, inspect its journal."
         elif isinstance(error, OSError):

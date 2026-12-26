@@ -1,0 +1,417 @@
+{
+  "captured_at": "2026-12-26",
+  "checks": {
+    "alarm_batches": {
+      "data": 19,
+      "reason": null,
+      "source": "sanitized documented observations",
+      "status": "PASS"
+    },
+    "android": {
+      "data": {
+        "abi": "armeabi-v7a,armeabi",
+        "android": "11",
+        "kernel": "4.19.116++",
+        "platform": "m7632",
+        "security_patch": "2023-05-05"
+      },
+      "reason": null,
+      "source": "sanitized documented observations",
+      "status": "PASS"
+    },
+    "animations": {
+      "data": {
+        "animator_duration_scale": "0.5",
+        "transition_animation_scale": "0.5",
+        "window_animation_scale": "0.5"
+      },
+      "reason": null,
+      "source": "sanitized documented observations",
+      "status": "PASS"
+    },
+    "bluetooth": {
+      "data": "ON",
+      "reason": null,
+      "source": "sanitized documented observations",
+      "status": "PASS"
+    },
+    "bootloader": {
+      "data": "locked",
+      "reason": null,
+      "source": "sanitized documented observations",
+      "status": "PASS"
+    },
+    "cpu": {
+      "data": {
+        "busy_pct": {
+          "max": 19.43,
+          "median": 3.22,
+          "min": 2.59
+        },
+        "samples": [
+          {
+            "busy_pct": 2.59
+          },
+          {
+            "busy_pct": 3.22
+          },
+          {
+            "busy_pct": 3.05
+          },
+          {
+            "busy_pct": 19.43
+          },
+          {
+            "busy_pct": 3.34
+          }
+        ]
+      },
+      "reason": null,
+      "source": "sanitized documented observations",
+      "status": "PASS"
+    },
+    "hardware": {
+      "data": {
+        "cpu": "Cortex-A55",
+        "governor": "ondemand",
+        "maximum_khz": 1500000,
+        "online_count": 4,
+        "unprivileged_shell": true
+      },
+      "reason": null,
+      "source": "sanitized documented observations",
+      "status": "PASS"
+    },
+    "hdmi_cec": {
+      "data": true,
+      "reason": null,
+      "source": "sanitized documented observations",
+      "status": "PASS"
+    },
+    "home": {
+      "data": "com.google.android.apps.tv.launcherx/.home.HomeActivity",
+      "reason": null,
+      "source": "sanitized documented observations",
+      "status": "PASS"
+    },
+    "identity": {
+      "data": {
+        "device": "venom",
+        "firmware": "RTM5.220609.003.1300",
+        "model": "MiTV-MOOR2",
+        "product": "flipped",
+        "sdk": "30"
+      },
+      "reason": null,
+      "source": "sanitized documented observations",
+      "status": "PASS"
+    },
+    "jobs": {
+      "data": 94,
+      "reason": null,
+      "source": "sanitized documented observations",
+      "status": "PASS"
+    },
+    "load": {
+      "data": {
+        "d_state_tasks_approx": 61,
+        "observed_range_approx": [
+          60,
+          61
+        ]
+      },
+      "reason": null,
+      "source": "sanitized documented observations",
+      "status": "PASS"
+    },
+    "log_crash": {
+      "data": {
+        "sample_lines": 0
+      },
+      "reason": null,
+      "source": "sanitized documented observations",
+      "status": "PASS"
+    },
+    "log_kernel": {
+      "data": {
+        "ldm_get_data_address_present": true,
+        "ldm_info_present": true,
+        "warning_trace_oops_lines": 0
+      },
+      "reason": null,
+      "source": "sanitized documented observations",
+      "status": "PASS"
+    },
+    "memory": {
+      "data": {
+        "available_mib_approx": 889,
+        "swap_used_mib_approx": 26,
+        "total_kib": 1830516
+      },
+      "reason": null,
+      "source": "sanitized documented observations",
+      "status": "PASS"
+    },
+    "packages": {
+      "data": {
+        "counts": {
+          "disabled": 23,
+          "enabled": 111,
+          "installed": 134,
+          "system": 130,
+          "third_party": 4
+        },
+        "known_items": {
+          "android.autoinstalls.config.xiaomi.amelie": {
+            "effective": "disabled",
+            "override": 3,
+            "version_code": null
+          },
+          "com.amazon.amazonvideo.livingroom": {
+            "effective": "disabled",
+            "override": 3,
+            "version_code": null
+          },
+          "com.android.dynsystem": {
+            "effective": "disabled",
+            "override": 3,
+            "version_code": null
+          },
+          "com.android.printspooler": {
+            "effective": "disabled",
+            "override": 3,
+            "version_code": null
+          },
+          "com.duokan.factorytest": {
+            "effective": "disabled",
+            "override": 3,
+            "version_code": null
+          },
+          "com.google.android.apps.tv.dreamx": {
+            "effective": "disabled",
+            "override": 3,
+            "version_code": null
+          },
+          "com.google.android.feedback": {
+            "effective": "disabled",
+            "override": 3,
+            "version_code": null
+          },
+          "com.google.android.play.games": {
+            "effective": "disabled",
+            "override": 3,
+            "version_code": null
+          },
+          "com.google.android.syncadapters.calendar": {
+            "effective": "disabled",
+            "override": 3,
+            "version_code": null
+          },
+          "com.google.android.youtube.tvmusic": {
+            "effective": "disabled",
+            "override": 3,
+            "version_code": null
+          },
+          "com.iqiyi.i18n.tv": {
+            "effective": "disabled",
+            "override": 3,
+            "version_code": null
+          },
+          "com.mitv.tvhome.atv": {
+            "effective": "disabled",
+            "override": 3,
+            "version_code": null
+          },
+          "com.mitv.tvhome.michannel": {
+            "effective": "disabled",
+            "override": 3,
+            "version_code": null
+          },
+          "com.mitv.tvhome.mitvplus": {
+            "effective": "disabled",
+            "override": 3,
+            "version_code": null
+          },
+          "com.mitv.tvhome.oemtab": {
+            "effective": "disabled",
+            "override": 3,
+            "version_code": null
+          },
+          "com.miui.tv.analytics": {
+            "effective": "disabled",
+            "override": 3,
+            "version_code": null
+          },
+          "com.netflix.ninja": {
+            "effective": "disabled",
+            "override": 3,
+            "version_code": null
+          },
+          "com.xiaomi.mimusic2": {
+            "effective": "disabled",
+            "override": 3,
+            "version_code": null
+          },
+          "com.xiaomi.statistic": {
+            "effective": "disabled",
+            "override": 3,
+            "version_code": null
+          },
+          "com.xiaomi.tvqs.overseas": {
+            "effective": "disabled",
+            "override": 3,
+            "version_code": null
+          },
+          "com.xiaomo.tv.milegal": {
+            "effective": "disabled",
+            "override": 3,
+            "version_code": null
+          },
+          "com.xm.webcontent": {
+            "effective": "disabled",
+            "override": 3,
+            "version_code": null
+          },
+          "fusion.android.tv.demo": {
+            "effective": "disabled",
+            "override": 3,
+            "version_code": null
+          }
+        }
+      },
+      "reason": null,
+      "source": "sanitized documented observations",
+      "status": "PASS"
+    },
+    "protected_packages": {
+      "data": {
+        "historical_exceptions": [
+          "com.duokan.factorytest"
+        ],
+        "missing": [],
+        "unexpected_disabled": []
+      },
+      "reason": null,
+      "source": "sanitized documented observations",
+      "status": "WARN"
+    },
+    "router_reference": {
+      "data": {
+        "active_list": "HaGeZi Pro",
+        "adblock_version": "1.2.4-r4",
+        "allservers": true,
+        "blocked_domains": 241079,
+        "cache_mib_approx": 1.7,
+        "configured_providers": [
+          "Cloudflare",
+          "Quad9"
+        ],
+        "daily_refresh_local_time": "04:20",
+        "dnsmasq_running": true,
+        "firewall_validation": "PASS",
+        "hardware_flow_offloading": true,
+        "https_dns_proxy_running": true,
+        "interception_rules_present": true,
+        "ipv4_verified": true,
+        "ipv6_end_to_end_available": false,
+        "kernel": "6.12.122",
+        "local_proxy_ports": [
+          5053,
+          5054
+        ],
+        "model": "Xiaomi Mi Router AX3000T",
+        "noresolv": true,
+        "openwrt": "25.12.7",
+        "runtime_mib_approx": 6.7,
+        "software_flow_offloading": true,
+        "target": "mediatek/filogic"
+      },
+      "reason": null,
+      "source": "sanitized documented observations",
+      "status": "PASS"
+    },
+    "selinux": {
+      "data": "Enforcing",
+      "reason": null,
+      "source": "sanitized documented observations",
+      "status": "PASS"
+    },
+    "storage": {
+      "data": {
+        "available_gib_approx": 10,
+        "total_gib_approx": 12
+      },
+      "reason": null,
+      "source": "sanitized documented observations",
+      "status": "PASS"
+    },
+    "thermal": {
+      "data": {
+        "cpu_max_c": 50,
+        "status": 0
+      },
+      "reason": null,
+      "source": "sanitized documented observations",
+      "status": "PASS"
+    },
+    "verified_boot": {
+      "data": "green",
+      "reason": null,
+      "source": "sanitized documented observations",
+      "status": "PASS"
+    },
+    "webview": {
+      "data": {
+        "provider_present": true
+      },
+      "reason": null,
+      "source": "sanitized documented observations",
+      "status": "PASS"
+    },
+    "zram": {
+      "data": {
+        "algorithm": "mzc_hybrid",
+        "capacity_bytes": 629145600,
+        "physical_mib_approx": 5.3
+      },
+      "reason": null,
+      "source": "sanitized documented observations",
+      "status": "PASS"
+    }
+  },
+  "functional_acceptance": {
+    "arc_earc": "NOT TESTED",
+    "assistant": "PASS",
+    "bluetooth_remote": "PASS",
+    "chromecast": "NOT TESTED",
+    "dolby_audio": "NOT TESTED",
+    "hdmi_cec_operation": "NOT TESTED",
+    "hdmi_inputs": "PASS",
+    "hdr_dolby_vision": "NOT TESTED",
+    "home": "PASS",
+    "lampa": "PASS",
+    "max_wbd": "NOT TESTED",
+    "network": "PASS",
+    "play_store": "PASS",
+    "remote_buttons": "PASS",
+    "settings": "PASS",
+    "standby_wake": "PASS",
+    "torrserve": "PASS",
+    "tv_sound": "PASS",
+    "update_screen": "PASS",
+    "youtube": "PASS"
+  },
+  "kind": "tv-audit",
+  "limitations": [
+    "Package IDs for the complete installed and enabled inventories and package versions were not supplied for this reference.",
+    "No controlled before/after benchmark."
+  ],
+  "provenance": {
+    "source": "owner-supplied audit results",
+    "time_precision": "day",
+    "timestamp_note": "The time of day was not supplied for this reference.",
+    "type": "historical-reference"
+  },
+  "schema_version": 1,
+  "toolkit_version": "0.3.0"
+}

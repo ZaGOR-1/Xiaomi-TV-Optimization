@@ -1,5 +1,19 @@
 # Changelog / Журнал змін
 
+## v0.3.0 — Full Audit & Diagnostics Update (unreleased)
+
+- Add structured read-only TV audits, historical reference comparison, private JSON and Markdown reports, and manual acceptance records.
+- Measure CPU busy and I/O wait, D-state processes and threads, PSS, ZRAM, thermal information, and bounded log markers.
+- Add opt-in DNS over UDP/TCP and read-only OpenWrt checks. Record resolver results, list matches and interception evidence separately.
+- Final acceptance hardening adds explicit package and configuration comparison, sampling context, readable Markdown, opt-in local report paths, and separate DNS response and attribution results.
+- Support Windows 11 PowerShell 7 and Linux diagnostics. Keep journaled apply and rollback on Linux and preserve the owner profile.
+
+- Додано структурований аудит TV у режимі читання, порівняння історичних даних, приватні звіти JSON і Markdown та функціональне приймання.
+- Додано заміри CPU busy та I/O wait, підрахунок процесів і потоків D-state, PSS, ZRAM, температуру й маркери обмежених журналів.
+- Додано опційний DNS через UDP/TCP і читання OpenWrt. Відповіді, збіги у списку й ознаки перехоплення фіксуються окремо.
+- Діагностика підтримує Windows 11 PowerShell 7 і Linux. Зміни й відкат через журнал залишаються на Linux. Профіль власника збережено.
+- Оновлення за результатами приймання додає зведення станів пакетів і конфігурації, умови замірів, читабельний Markdown, опційний шлях до звіту й окремі висновки щодо відповіді DNS та атрибуції.
+
 ## v0.2.0 — Verified Device Baseline & Recovery Documentation / Перевірена конфігурація та відновлення
 
 - Live audit of 132 installed packages, including 23 disabled, and expansion of the protected registry from 40 to 51 IDs.
