@@ -3,7 +3,7 @@
 import re
 
 import audit_performance
-from audit_report import FIRMWARE, SCHEMA, probe, result, version
+from audit_report import FIRMWARE, SCHEMA, measurement_context, probe, result, version
 
 
 def one(pattern, text, flags=0):
@@ -99,13 +99,19 @@ def services(text):
                                               "media_session", "bluetooth_manager", "webviewupdate")}
 
 
-def logs(text):
+def logs(text, buffer=None):
     rows = text.splitlines()
     if not rows or not all(re.match(r"^(?:--------- (?:beginning of|switch to) [a-z]+$|"
                                     r"\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d+\s)", line)
                            for line in rows):
-        return None
-    lines = [line for line in rows if not line.startswith("---------")]
+        raise ValueError("Unrecognized logcat output")
+    headers = [line for line in rows if line.startswith("---------")]
+    if buffer and any(line.rsplit(" ", 1)[-1] != buffer for line in headers):
+        raise ValueError("Unexpected logcat buffer header")
+    return log_counts([line for line in rows if not line.startswith("---------")])
+
+
+def log_counts(lines):
     return {
         "sample_lines": len(lines),
         "ldm_info_lines": sum("LDM INFO" in line for line in lines),
@@ -113,6 +119,25 @@ def logs(text):
         "warning_trace_oops_lines": sum(bool(re.search(r"WARNING|Call trace|Oops", line, re.I))
                                         for line in lines),
     }
+
+
+def log_sample(shell, buffer):
+    text = shell("logcat", "-v", "threadtime", "-b", buffer, "-d", "-t", "100")
+    if text:
+        totals = logs(text, buffer)
+        if buffer == "crash" and not totals["sample_lines"]:
+            totals["sample_state"] = "empty_visible_sample"
+        return totals
+    if buffer != "crash":
+        return None
+    # Some Android builds omit the header when there are no visible crash entries.
+    # Confirm that logd recognizes the selected buffer before reporting an empty sample.
+    info = shell("logcat", "-b", "crash", "-g")
+    if not info:
+        return None
+    if not re.search(r"(?mi)^crash:\s+ring buffer is\s+[0-9]+(?:\.[0-9]+)?\s*(?:[KMGT]i?B|B)\b", info):
+        raise ValueError("Unrecognized crash-buffer metadata")
+    return {**log_counts([]), "sample_state": "empty_visible_sample"}
 
 
 def job_count(text):
@@ -158,12 +183,6 @@ def basic_checks(adb, toolkit, spec):
         if security[key]["status"] == "PASS" and security[key]["data"] != expected:
             security[key]["status"] = "FAIL"
     checks = {
-        "uptime": probe("/proc/uptime", lambda: float(
-            shell("cat", "/proc/uptime").split()[0])),
-        "home_foreground": probe("activity manager", lambda: foreground(
-            shell("dumpsys", "activity", "activities"), spec["live_baseline"]["home_activity"])),
-        "media_sessions": probe("media session stack", lambda: media_sessions(
-            shell("dumpsys", "media_session"))),
         "android": result("PASS" if all(android_values.values()) else "WARN", "Android properties and uname",
                           android_values),
         **{f"android_{key}": value for key, value in os_fields.items() if value["status"] != "PASS"},
@@ -188,13 +207,23 @@ def basic_checks(adb, toolkit, spec):
     if checks["webview"]["data"] == {"provider_present": False}:
         checks["webview"].update(status="FAIL", reason="active WebView provider is null")
     for buffer in ("system", "kernel", "crash"):
-        check = probe(f"logcat {buffer}, at most 100 entries", lambda: logs(
-            shell("logcat", "-v", "threadtime", "-b", buffer, "-d", "-t", "100")))
+        check = probe(f"logcat {buffer}, at most 100 entries", lambda: log_sample(shell, buffer))
         if check["data"] and (check["data"]["warning_trace_oops_lines"]
                               or (buffer == "crash" and check["data"]["sample_lines"])):
             check["status"] = "WARN"
+        if buffer == "crash" and check["status"] == "PASS" and check["data"].get("sample_state"):
+            check["reason"] = "No visible entries in this bounded crash sample"
         checks[f"log_{buffer}"] = check
     return checks
+
+
+def observe_workload(shell, home, suffix=""):
+    return {
+        f"home_foreground{suffix}": probe("activity manager", lambda: foreground(
+            shell("dumpsys", "activity", "activities"), home)),
+        f"media_sessions{suffix}": probe("media session stack", lambda: media_sessions(
+            shell("dumpsys", "media_session"))),
+    }
 
 
 def foreground(text, home):
@@ -251,17 +280,18 @@ def collect(adb, args, toolkit):
     checks["owner_profile"] = (profile_check(checks, toolkit.load_profile("owner-baseline"))
                                if verified_policy else result("UNKNOWN", "owner baseline",
                                                               reason="reference firmware or SDK differs"))
+    home = spec["live_baseline"]["home_activity"]
+    checks.update(observe_workload(adb.shell, home))
+    checks["uptime"] = probe("/proc/uptime", lambda: float(adb.shell("cat", "/proc/uptime").split()[0]))
     checks.update(audit_performance.collect(adb.shell, args.samples, args.interval))
-    checks["home_foreground_after"] = probe("activity manager", lambda: foreground(
-        adb.shell("dumpsys", "activity", "activities"), spec["live_baseline"]["home_activity"]))
-    checks["media_sessions_after"] = probe("media session stack", lambda: media_sessions(
-        adb.shell("dumpsys", "media_session")))
+    checks.update(observe_workload(adb.shell, home, "_after"))
     checks.update(collect_network(adb, args))
     if adb.identity() != identity or adb.run("get-state").strip() != "device":
         raise ValueError("ADB transport or device identity changed. Audit stopped.")
     return {
         "schema_version": SCHEMA, "kind": "tv-audit", "toolkit_version": version,
         "captured_at": captured_at, "checks": checks,
+        "measurement_context": measurement_context({"checks": checks}),
         "provenance": {"type": "captured", "source": "read-only ADB shell; optional host DNS and SSH",
                        "manual_acceptance": "owner-supplied" if args.acceptance else "not tested"},
         "functional_acceptance": acceptance,

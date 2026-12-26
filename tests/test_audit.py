@@ -51,7 +51,10 @@ class PerformanceTests(unittest.TestCase):
         self.assertEqual(perf.zram_algorithm("lz4 [mzc_hybrid]"), "mzc_hybrid")
 
     def test_optional_memory_pressure_and_swap_are_typed(self):
-        self.assertIsNone(perf.pressure("Permission denied"))
+        self.assertIsNone(perf.pressure(""))
+        self.assertEqual(report.probe("cpu PSI", lambda: perf.pressure("unrecognized"))["status"], "UNKNOWN")
+        with self.assertRaises(ValueError):
+            perf.pressure("some avg10=0.00 avg60=0.10 avg300=0.20 total=17\ninvalid full row")
         self.assertEqual(perf.pressure("some avg10=0.00 avg60=0.10 avg300=0.20 total=17")["some"]["total_us"], 17)
         value = perf.swap_devices("Filename Type Size Used Priority\n/dev/block/zram0 partition 4096 1024 -2")
         self.assertEqual(value, {"devices": 1, "total_kib": 4096, "used_kib": 1024})
@@ -79,6 +82,37 @@ class PerformanceTests(unittest.TestCase):
                                        ("sensitive body LDM INFO", "MDrv_LD_GetDataAddr", "WARNING Call trace")))
         self.assertEqual(counts["warning_trace_oops_lines"], 1)
         self.assertNotIn("sensitive body", json.dumps(counts))
+
+
+    def test_crash_buffer_empty_is_distinct_from_inaccessible(self):
+        def capture(*outputs):
+            shell = MagicMock(side_effect=outputs)
+            return report.probe("crash", lambda: device.log_sample(shell, "crash")), shell
+
+        empty, shell = capture("", "crash: ring buffer is 256 KiB (0 B consumed), max entry is 5120 B")
+        self.assertEqual(empty["status"], "PASS")
+        self.assertEqual(empty["data"]["sample_lines"], 0)
+        self.assertEqual(empty["data"]["sample_state"], "empty_visible_sample")
+        self.assertEqual(shell.call_args.args, ("logcat", "-b", "crash", "-g"))
+        marker, shell = capture("--------- beginning of crash")
+        self.assertEqual(marker["data"]["sample_lines"], 0)
+        self.assertEqual(shell.call_count, 1)
+        for args, status, reason in (
+            (["", ""], "UNAVAILABLE", "metric missing"),
+            (["", "unknown buffer description"], "UNKNOWN", "unrecognized or inconsistent data"),
+            (["--------- beginning of system"], "UNKNOWN", "unrecognized or inconsistent data"),
+            (["device-private garbage"], "UNKNOWN", "unrecognized or inconsistent data"),
+            ([report.CommandError("permission denied")], "UNAVAILABLE", "permission denied"),
+            ([report.CommandError("unsupported command or missing source")], "UNAVAILABLE",
+             "unsupported command or missing source"),
+            ([report.CommandError("command failed or returned diagnostics")], "UNAVAILABLE",
+             "command failed or returned diagnostics"),
+            ([subprocess.TimeoutExpired("logcat", 15)], "UNAVAILABLE", "timeout"),
+            (["", report.CommandError("permission denied")], "UNAVAILABLE", "permission denied"),
+        ):
+            row, _ = capture(*args)
+            self.assertEqual((row["status"], row["reason"]), (status, reason))
+            self.assertIsNone(row["data"])
 
 
 class NetworkTests(unittest.TestCase):
@@ -158,6 +192,12 @@ class NetworkTests(unittest.TestCase):
         self.assertEqual(row["status"], "UNKNOWN")
         self.assertTrue(row["data"]["consistent_with_list_filtering"])
         self.assertFalse(row["data"]["resolver_list_link_verified"])
+        self.assertEqual(row["data"]["filtering_attribution"], "unconfirmed")
+        self.assertEqual(row["data"]["control"], "block_1")
+        self.assertEqual(row["data"]["origin"], "host")
+        self.assertIn("NXDOMAIN was observed", checks["dns_block_1_AAAA_tcp"]["reason"])
+        self.assertEqual(checks["dns_block_1_AAAA_tcp"]["data"]["record"], "AAAA")
+        self.assertEqual(checks["dns_block_1_AAAA_tcp"]["data"]["transport"], "TCP")
         args.block_domain = ["example.invalid; reboot"]
         with self.assertRaises(ValueError):
             net.validate_options(args)
@@ -173,6 +213,8 @@ class TransportAndReportTests(unittest.TestCase):
             self.assertEqual(run.call_args.args[0], ["adb", "-s", "synthetic:5555", "shell", "ps", "-o", "PID,STAT"])
             self.assertEqual(run.call_args.kwargs["timeout"], 12)
         for output, reason in [("Permission Denial: private account", "permission denied"),
+                               ("logcat: Permission denied", "permission denied"),
+                               ("logcat: unknown option", "unsupported command or missing source"),
                                ("Unknown command: ps", "unsupported command or missing source")]:
             with patch.object(tv.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, output, "")):
                 check = report.probe("ps", lambda: adb.shell("ps"))
@@ -244,6 +286,74 @@ class TransportAndReportTests(unittest.TestCase):
         self.assertNotIn("synthetic-secret", str(diffs))
         self.assertNotIn("sensitive.invalid", str(diffs))
 
+    def test_comparison_summary_keeps_unchanged_distinct_from_missing(self):
+        def capture(*, version, extra):
+            checks = {
+                "identity": report.result("PASS", "fixture", {**report.SCOPE, "firmware": "TEST.2", "sdk": "30"}),
+                "home": report.result("PASS", "fixture", report.STOCK_HOME),
+                "animations": report.result("PASS", "fixture", {report.ANIMATION_KEYS[0]: "0.5"}),
+                "packages": report.result("PASS", "fixture", {"counts": {"installed": 4}, "items": {
+                    "com.example.stable": {"effective": "enabled", "override": 0, "version_code": 1},
+                    "com.example.updated": {"effective": "enabled", "override": 0, "version_code": version},
+                    "com.example.partial": {"effective": "disabled", "override": 3},
+                    extra: {"effective": "enabled", "override": 1, "version_code": 1},
+                }}),
+                "protected_packages": report.result("WARN", "fixture", {
+                    "historical_exceptions": ["com.duokan.factorytest"],
+                }),
+            }
+            return {"checks": checks}
+
+        before = capture(version=1, extra="com.example.removed")
+        after = capture(version=2, extra="com.example.added")
+        changes = report.compare(before, after)
+        values = changes["package_comparison"]["data"]
+        self.assertEqual([values[k] for k in ("added", "removed", "unchanged", "modified", "not_compared")],
+                         [1, 1, 1, 1, 1])
+        self.assertEqual(values["fields"]["version_code"], {"unchanged": 1, "changed": 1, "not_compared": 1})
+        self.assertEqual(changes["home"]["outcome"], "unchanged")
+        self.assertEqual(changes["firmware"]["outcome"], "unchanged")
+        self.assertEqual(changes[report.ANIMATION_KEYS[0]]["outcome"], "unchanged")
+        self.assertEqual(changes[report.ANIMATION_KEYS[1]]["outcome"], "not_compared")
+        self.assertEqual(changes["protected_packages"]["data"]["historical_exceptions"], ["com.duokan.factorytest"])
+        self.assertIn("com.example.partial/version_code", changes)
+        text = report.markdown({"kind": "baseline-comparison", "checks": changes,
+                                "captured_at": tv.utc(), "toolkit_version": report.version, "summary": {}})
+        self.assertIn("Configuration consistency", text)
+        self.assertIn("Package changes by field", text)
+        self.assertIn("Fields not compared", text)
+        self.assertNotIn("com.example.partial/version_code", text)
+
+    def test_different_sampling_conditions_are_limited_and_deltas_remain_observations(self):
+        def capture(count, interval, busy, uptime, home_after=True):
+            return {"checks": {key: report.result("PASS", "fixture", value) for key, value in {
+                "identity": {**report.SCOPE, "firmware": "TEST.2", "sdk": "30"},
+                "cpu": {"sample_interval_seconds": interval, "samples": [{}] * count,
+                        "busy_pct": {"median": busy}},
+                "uptime": uptime, "home_foreground": True, "home_foreground_after": home_after,
+                "media_sessions": 0, "media_sessions_after": 0,
+            }.items()}}
+
+        old = capture(3, 2, 3.88, 60)
+        new = capture(5, 6, 2.1, 120, home_after=False)
+        changes = report.compare(old, new)
+        context = changes["performance_comparability"]["data"]
+        self.assertEqual(context["assessment"], "limited")
+        self.assertEqual(context["workload_changed_within"], ["after"])
+        self.assertEqual(context["before"]["sample_count"], 3)
+        self.assertEqual(context["after"]["sample_count"], 5)
+        self.assertIn("sample_interval_seconds", context["different_fields"])
+        self.assertIn("uptime_seconds", context["different_fields"])
+        sample = changes["cpu/busy_pct.median"]
+        self.assertEqual(sample["assessment"], "observational")
+        self.assertEqual(sample["data"]["delta"], -1.78)
+        text = report.markdown({"kind": "baseline-comparison", "checks": changes,
+                                "captured_at": tv.utc(), "toolkit_version": report.version, "summary": {}})
+        self.assertIn("| CPU busy median | % | 3.88 | 2.1 | -1.78 pp |", text)
+        self.assertEqual(report.compare_measurement_context(old, old)["data"]["assessment"], "observational")
+        del new["checks"]["uptime"]
+        self.assertIn("uptime_seconds", report.compare_measurement_context(old, new)["data"]["missing_fields"])
+
     def test_imported_values_are_not_republished_as_arbitrary_text(self):
         def audit(home):
             return {"checks": {
@@ -285,14 +395,53 @@ class TransportAndReportTests(unittest.TestCase):
             with self.assertRaises(FileExistsError):
                 report.publish(content, args, tv)
         self.assertIn("## Status summary", report.markdown(content))
-        self.assertIn("    {", report.markdown(content))
+        self.assertIn("| unknown | UNKNOWN |", report.markdown(content))
         self.assertEqual(content["summary"]["UNKNOWN"], 1)
+
+    def test_show_saved_path_is_opt_in_and_never_in_export(self):
+        args = tv.parser().parse_args(["full-audit", "--serial", "synthetic", "--format", "markdown"])
+        content = {"kind": "tv-audit", "captured_at": tv.utc(), "toolkit_version": report.version, "checks": {}}
+        with tempfile.TemporaryDirectory() as tmp, patch.object(report, "check_windows_acl"):
+            folder = Path(tmp).resolve()
+            for opt_in in (False, True):
+                args.output = folder / f"test-{opt_in}.md"
+                args.show_saved_path = opt_in
+                with contextlib.redirect_stdout(io.StringIO()) as stdout:
+                    report.publish(content, args, tv)
+                self.assertEqual(str(folder) in stdout.getvalue(), opt_in)
+                self.assertNotIn(str(folder), args.output.read_text(encoding="utf-8"))
+            args.stdout = True
+            with self.assertRaisesRegex(ValueError, "omit --stdout"):
+                report.check_report_options(args)
+
+    def test_dangling_output_link_is_rejected_before_publication(self):
+        args = tv.parser().parse_args(["full-audit", "--serial", "synthetic", "--output", "audit.json"])
+        with patch.object(Path, "is_symlink", return_value=True), patch.object(tv, "durable_write") as save:
+            with self.assertRaises(FileExistsError):
+                report.publish({"checks": {}}, args, tv)
+        save.assert_not_called()
+
+    def test_legacy_sanitization_masks_credentials_and_private_paths(self):
+        marker = "OPENSSH " + "PRIVATE KEY"
+        sample = ("Proxy-Authorization: Basic test-credential\n"
+                  "ssh://owner@private.example/hidden\n"
+                  "C:\\Users\\local-owner\\private\n"
+                  "path /home/local-owner/private\n"
+                  f"-----BEGIN {marker}-----\n"
+                  f"synthetic-key-material\n-----END {marker}-----")
+        safe = report.sanitize_diagnostic(sample)
+        for value in ("test-credential", "private.example", "local-owner", "synthetic-key-material"):
+            self.assertNotIn(value, safe)
 
     def test_report_cannot_write_in_checkout(self):
         args = tv.parser().parse_args(["full-audit", "--serial", "synthetic", "--output", "audit.json"])
         with patch.object(tv, "durable_write") as save, self.assertRaisesRegex(ValueError, "outside"):
             report.publish({"checks": {}}, args, tv)
         save.assert_not_called()
+
+    def test_manual_acceptance_template_matches_supported_fields(self):
+        example = tv.load_json(tv.ROOT / "examples" / "acceptance.example.json")
+        self.assertEqual(example, dict.fromkeys(device.FUNCTIONAL_TESTS, "NOT TESTED"))
 
     def test_full_audit_end_to_end_with_mocked_adb(self):
         args = tv.parser().parse_args(["full-audit", "--serial", "synthetic", "--stdout",

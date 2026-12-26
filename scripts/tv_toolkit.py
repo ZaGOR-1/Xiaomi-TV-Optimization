@@ -149,7 +149,8 @@ class Adb:
         )
         if result.returncode or result.stderr.strip() or (
             args[0] == "shell" and re.match(
-                r"(?i)^(?:Error:|Permission Denial:|Security exception:|Can.t find service:|Unknown command:)",
+                r"(?i)^(?:Error:|Permission (?:denied|denial)\b|Security exception:|"
+                r"Can.t find service:|Unknown command:|logcat:)",
                 result.stdout.lstrip()
             )
         ):

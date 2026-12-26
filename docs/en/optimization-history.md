@@ -19,8 +19,12 @@
 | R06, 2026-12-14 | OpenWrt 25.12.6, documented TV firmware | Router and host DNS results agreed for three names. The TV system-resolver probe showed the same success/failure pattern. A bounded HOME socket series showed public Google peers. Rule deltas and registry ownership were recorded with attribution limits. No new filter candidate. |
 | R07/R08, 2026-12-14 | MiTV-MOOR2 / RTM5.220609.003.1300 | One owner-performed normal restart. The boot session changed. Exact installed, enabled and disabled lists, stock HOME, animation scales and Private DNS matched. Factory Reset was not run. |
 | Owner-supplied audit, 2026-12-26 | MiTV-MOOR2 / RTM5.220609.003.1300 | 134 installed, 111 enabled and the same 23 disabled with user-0 override 3. The owner supplied 14 functional passes and six untested functions. The complete installed IDs and versions are unavailable in this reference. See [sanitized reference](../../devices/mitv-moor2/reference-2026-12-26.json). |
+| Final Windows acceptance, 2026-12-26 | MiTV-MOOR2 / RTM5.220609.003.1300, PowerShell 7.7.1, Python 3.14.11, reviewed commit `6f65891` | Owner-supplied read-only audit exited 0, schema 1, 59 checks. PASS 44, WARN 1, FAIL 0, UNKNOWN 8, UNAVAILABLE 4, NOT TESTED 2. All 134 packages had known overrides and versions. The owner profile had no drift, and the only protected exception was `com.duokan.factorytest`. The original live comparison recorded 17 PASS and one WARN. The historical comparison had 41 UNKNOWN caused by incomplete or incomparable fields. Offline recheck of the two private live reports confirmed all 134 package states and versions identical. |
+| Hardened CLI smoke, 2026-12-26 | MiTV-MOOR2 / RTM5.220609.003.1300, Windows, read-only | Local one-window audit exited 0 and matched the owner profile. The crash probe confirmed no visible entries in the bounded sample. CPU, memory and I/O PSI each reported permission denied. This was a separate run from the 59-check acceptance. |
 
 ### Missing evidence
+
+- Live OpenWrt SSH integration, active list attribution for the two final host DNS block controls, and TV-originated end-to-end IPv6 remain unverified. A controlled before/after optimization benchmark and six manual functions were not tested.
 
 - The 1 and 14 November 2026 TV-specific research records and `mitv-moor2-baseline-v2.tar.gz` were unavailable in the searched locations.
 - Original router observations, raw DNS tests, storage sample near 9.4 GiB and comparable before/after runs were unavailable.

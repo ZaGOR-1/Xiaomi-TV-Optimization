@@ -32,6 +32,11 @@ jobs:
           printf '%s\n' "$RUNNER_TEMP/r01-ci/bin" >> "$GITHUB_PATH"
       - name: Run local quality and privacy checks
         run: bash scripts/check.sh
+      - name: Smoke-test offline Markdown comparison
+        run: >-
+          python3 scripts/tv_toolkit.py compare-baseline
+          devices/mitv-moor2/reference-2026-12-14.json
+          devices/mitv-moor2/reference-2026-12-26.json --format markdown --stdout >/dev/null
 
   windows-read-only:
     name: Windows read-only checks
@@ -45,9 +50,13 @@ jobs:
         shell: pwsh
         run: |
           python --version
+          python -m compileall -q scripts tests
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python scripts/check_repository.py
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python scripts/tv_toolkit.py validate-profiles
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python scripts/tv_toolkit.py compare-baseline devices/mitv-moor2/reference-2026-12-14.json devices/mitv-moor2/reference-2026-12-26.json --format markdown --stdout | Out-Null
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python -m unittest discover -s tests -v
           exit $LASTEXITCODE

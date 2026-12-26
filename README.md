@@ -2,7 +2,7 @@
 
 [Українська](README.uk.md)
 
-A bilingual guide and toolkit for auditing, diagnosing and recovering a stock Xiaomi Google TV. It keeps the stock launcher and factory boot chain and requires no root. The v0.3.0 work adds read-only audits for Windows 11 PowerShell 7 and Linux.
+A bilingual guide and toolkit for auditing, diagnosing and recovering a stock Xiaomi Google TV. It keeps the stock launcher and factory boot chain and requires no root. v0.3.0 adds read-only audit and diagnostics for Windows 11 PowerShell 7 and Linux. The confirmed optimization profile is unchanged.
 
 | Target | Status |
 | --- | --- |
@@ -11,7 +11,7 @@ A bilingual guide and toolkit for auditing, diagnosing and recovering a stock Xi
 | Scripts | Read-only diagnostics and one-operation writes with dry-run by default, tested on mocks |
 | Factory Reset | Reboot persistence PASS. Physical functional acceptance PARTIAL. End-to-end Factory Reset recovery NOT RUN. |
 
-Use the [full audit workflow](docs/en/full-audit.md) to capture and compare reports. The December 26 reference has 134 installed, 111 enabled and the same 23 disabled packages. Create a [private snapshot](docs/en/backup-restore.md) before an approved change.
+Use the [full audit workflow](docs/en/full-audit.md) to capture and compare reports. The December 26 reference has 134 installed, 111 enabled and the same 23 disabled packages. Create a [private snapshot](docs/en/backup-restore.md) before an approved change. Find the report via `--show-saved-path`.
 
 ```bash
 python3 scripts/tv_toolkit.py preview conservative

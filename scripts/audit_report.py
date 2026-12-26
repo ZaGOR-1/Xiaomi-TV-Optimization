@@ -1,5 +1,6 @@
 """Structured audit results, report publication and offline comparison."""
 
+import errno
 import ipaddress
 import json
 import math
@@ -8,6 +9,7 @@ import re
 import subprocess
 from collections import Counter
 from datetime import datetime
+from html import escape
 from pathlib import Path
 from uuid import uuid4
 
@@ -17,9 +19,12 @@ STATUSES = ("PASS", "WARN", "FAIL", "UNKNOWN", "UNAVAILABLE", "NOT TESTED")
 TERMINAL_ESCAPE = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))")
 CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]")
 SENSITIVE = re.compile(
-    r"(?i)\b(?:account\s*\{|(?:account(?:name|id|email)?|email|user(?:name|_id)|"
+    r"(?i)(?:\baccount\s*\{|\b(?:account(?:name|id|email)?|email|user(?:name|_id)|"
     r"serial(?:no|number)?|[b]?ssid|token|password|passwd|psk|authorization|cookie|"
-    r"hostname|host|credential|api[_-]?key)\b\s*[:=]|\bbearer\s+\S+)"
+    r"hostname|host|credential|api[_-]?key|proxy-authorization|set-cookie|identityfile)"
+    r"\b\s*[:=]|\bbearer\s+\S+|\b(?:ssh|sftp)://|"
+    r"(?:[A-Z]:[\\/](?:Users|Documents and Settings)[\\/]|"
+    r"/(?:home|Users|root|data/user)/|\\\\[A-Z0-9_-]+\\))"
 )
 ADDRESS = re.compile(
     r"(?i)(?<![\w:])(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}(?![\w:])|"
@@ -43,6 +48,8 @@ def sanitize_diagnostic(value):
             return "[redacted MAC]"
         return token
 
+    value = re.sub(r"(?is)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?"
+                   r"(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\Z)", "[redacted private key]", value)
     value = CONTROL.sub("", TERMINAL_ESCAPE.sub("", value))
     return "\n".join("[redacted diagnostic line]" if SENSITIVE.search(line)
                      else ADDRESS.sub(redact, EMAIL.sub("[redacted account]", line))
@@ -56,9 +63,9 @@ class CommandError(ValueError):
 def command_reason(output):
     output = output.lower()
     for markers, reason in (
-        (("permission denied", "permission denial", "operation not permitted", "securityexception"),
+        (("permission denied", "permission denial", "operation not permitted", "securityexception", "security exception"),
          "permission denied"),
-        (("not found", "unknown command", "unknown option", "can't find service",
+        (("not found", "unknown command", "unknown option", "can't find service", "no such file",
           "invalid option", "not supported"), "unsupported command or missing source"),
         (("offline", "unauthorized", "no devices"), "ADB transport unavailable"),
     ):
@@ -89,7 +96,7 @@ def probe(source, collect):
 
 def data(report, name):
     row = report["checks"].get(name, {})
-    return row.get("data")
+    return row.get("data") if row.get("status") in {"PASS", "WARN", "FAIL"} else None
 
 
 PACKAGE_ID = re.compile(r"(?:android|mitv\.service|[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+)")
@@ -143,14 +150,139 @@ def imported_policy(report):
     return result(status, "current report policy", safe)
 
 
+CONFIGURATION = ("firmware", "sdk", "security_patch", "home", *ANIMATION_KEYS)
+PSS_PACKAGES = ("com.google.android.apps.tv.launcherx", "com.google.android.gms")
+
+
+def measurement_context(report):
+    cpu = fields(data(report, "cpu"))
+    samples = cpu.get("samples")
+    context = {"sample_count": len(samples) if isinstance(samples, list) and samples else None,
+               "sample_interval_seconds": metric(cpu, "sample_interval_seconds"),
+               "uptime_seconds": numeric(data(report, "uptime"))}
+    for key in ("home_foreground", "home_foreground_after", "media_sessions", "media_sessions_after"):
+        value = data(report, key)
+        context[key] = (value if type(value) is bool else None) if key.startswith("home_") else (
+            value if type(value) is int and 0 <= value < 2**31 else None)
+    return context
+
+
+def compare_measurement_context(before, after):
+    old, new = measurement_context(before), measurement_context(after)
+    missing = [key for key in old if old[key] is None or new[key] is None]
+    different = [key for key in old if key not in missing and old[key] != new[key]]
+    workload_changed = [
+        label for label, capture in (("before", old), ("after", new))
+        if any(capture[key] is not None and capture[key + "_after"] is not None
+               and capture[key] != capture[key + "_after"] for key in ("home_foreground", "media_sessions"))
+    ]
+    limited = bool(different or workload_changed)
+    status = "WARN" if limited else "UNKNOWN" if missing else "PASS"
+    reason = ("Sampling or recorded workload conditions differ" if limited else
+              "Some sampling or workload context is unavailable" if missing else
+              "Recorded conditions match; benchmark equivalence was not established")
+    return result(status, "recorded sampling context", {
+        "assessment": "limited" if limited or missing else "observational",
+        "before": old, "after": new, "different_fields": different,
+        "missing_fields": missing, "workload_changed_within": workload_changed,
+    }, reason)
+
+
+def animation_scale(values, key):
+    if key in values and values[key] is None:
+        return "unset"
+    return string_match(values.get(key), r"(?:[0-9]{1,4}(?:\.[0-9]{1,8})?|\.[0-9]{1,8})")
+
+
+def package_fields(row):
+    state = row.get("effective")
+    override = row.get("override")
+    version_code = row.get("version_code")
+    return {
+        "effective": state if state in ("enabled", "disabled") else None,
+        "override": override if type(override) is int and 0 <= override <= 4 else None,
+        "version_code": version_code if type(version_code) is int and 0 <= version_code < 2**63 else None,
+    }
+
+
+def package_inventory(row):
+    complete = isinstance(row.get("items"), dict) and bool(row["items"])
+    values = fields(row.get("items" if complete else "known_items"))
+    safe = {key: package_fields(value) for key, value in values.items()
+            if len(key) <= 255 and PACKAGE_ID.fullmatch(key) and isinstance(value, dict)
+            and any(field in value for field in ("effective", "override", "version_code"))}
+    # Older schema-v1 captures can omit counts. An explicitly inconsistent count is incomplete.
+    installed = fields(row.get("counts")).get("installed", len(values))
+    return safe, complete and len(safe) == len(values) == installed
+
+
+def compare_packages(old, new, differences, changed):
+    old_items, old_full = package_inventory(old)
+    new_items, new_full = package_inventory(new)
+    complete = old_full and new_full
+    added = sorted(new_items.keys() - old_items.keys()) if complete else None
+    removed = sorted(old_items.keys() - new_items.keys()) if complete else None
+    if added:
+        differences["new_packages"] = result("PASS", "two inventories", added)
+    if removed:
+        differences["missing_packages"] = result("WARN", "two inventories", removed)
+    if not complete:
+        differences["package_ids"] = result("UNKNOWN", "two reports", reason="complete inventory IDs unavailable")
+    unchanged, modified, not_compared = 0, 0, 0
+    field_counts = {key: dict.fromkeys(("unchanged", "changed", "not_compared"), 0)
+                    for key in ("effective", "override", "version_code")}
+    common = old_items.keys() & new_items.keys()
+    for name in sorted(common):
+        previous, current = old_items[name], new_items[name]
+
+        def state(key):
+            if previous[key] is None or current[key] is None:
+                return "not_compared"
+            return "unchanged" if previous[key] == current[key] else "changed"
+
+        states = {key: state(key) for key in field_counts}
+        outcomes = states.values()
+        if "changed" in outcomes:
+            modified += 1
+        elif "not_compared" in outcomes:
+            not_compared += 1
+        else:
+            unchanged += 1
+        for key, outcome in states.items():
+            field_counts[key][outcome] += 1
+            routine = (key == "version_code" and outcome == "changed" and current[key] > previous[key]
+                       and states["effective"] == states["override"] == "unchanged")
+            changed(f"{name}/{key}", previous[key], current[key], "PASS" if routine else "WARN")
+    reason = None if complete and not any(row["not_compared"] for row in field_counts.values()) else (
+        "Counts of shared packages describe available fields; some inventory or package details are incomplete")
+    differences["package_comparison"] = result("UNKNOWN" if reason else "PASS", "two inventories", {
+        "complete_inventory": complete, "added": len(added) if added is not None else None,
+        "removed": len(removed) if removed is not None else None, "shared": len(common),
+        "unchanged": unchanged, "modified": modified, "not_compared": not_compared,
+        "fields": field_counts,
+    }, reason)
+
+
 def compare(before, after):
     differences = {"protected_packages": imported_policy(after)}
 
-    def changed(name, old, new, severity="WARN"):
+    def changed(name, old, new, severity="WARN", *, include_unchanged=False, observation=False):
         if old is None or new is None:
-            differences[name] = result("UNKNOWN", "two reports", reason="field unavailable or incomparable")
-        elif old != new:
-            differences[name] = result(severity, "two reports", {"before": old, "after": new})
+            row = result("UNKNOWN", "two reports", reason="field unavailable or incomparable")
+            row["outcome"] = "not_compared"
+        elif old != new or include_unchanged:
+            equal = old == new
+            row = result("PASS" if equal else severity, "two reports", {"before": old, "after": new})
+            row["outcome"] = "unchanged" if equal else "changed"
+        else:
+            return
+        if observation:
+            row["assessment"] = "observational"
+            if row["data"] is not None:
+                delta = new - old
+                row["data"]["delta"] = round(delta, 6) if isinstance(delta, float) else delta
+                row["reason"] = "Numeric difference only; device health was not assessed"
+        differences[name] = row
 
     old_id, new_id = fields(data(before, "identity")), fields(data(after, "identity"))
     if any(old_id.get(key) != expected or new_id.get(key) != expected for key, expected in SCOPE.items()):
@@ -158,67 +290,33 @@ def compare(before, after):
                                                       reason="device family differs or is unknown")
         return differences
     for key, pattern in (("firmware", FIRMWARE), ("sdk", r"[0-9]{1,3}")):
-        changed(key, string_match(old_id.get(key), pattern), string_match(new_id.get(key), pattern))
+        changed(key, string_match(old_id.get(key), pattern), string_match(new_id.get(key), pattern),
+                include_unchanged=True)
     old_os, new_os = fields(data(before, "android")), fields(data(after, "android"))
     changed("security_patch", string_match(old_os.get("security_patch"), r"\d{4}-\d{2}-\d{2}"),
-            string_match(new_os.get("security_patch"), r"\d{4}-\d{2}-\d{2}"))
+            string_match(new_os.get("security_patch"), r"\d{4}-\d{2}-\d{2}"), include_unchanged=True)
 
     def home(value):
-        return ("stock" if value == STOCK_HOME else "changed component") if isinstance(value, str) else None
+        return ("stock" if value == STOCK_HOME else "other component") if isinstance(value, str) and value else None
 
     old_home, new_home = data(before, "home"), data(after, "home")
-    changed("home", home(old_home), home(new_home))
-    if isinstance(old_home, str) and isinstance(new_home, str) and old_home != new_home:
-        differences.setdefault("home", result("WARN", "two reports", reason="HOME component changed"))
+    changed("home", home(old_home), home(new_home), include_unchanged=True)
+    if old_home != new_home and home(old_home) == home(new_home) == "other component":
+        differences["home"].update(status="WARN", outcome="changed", reason="HOME component changed")
+    old, new = fields(data(before, "animations")), fields(data(after, "animations"))
     for key in ANIMATION_KEYS:
-        old, new = fields(data(before, "animations")), fields(data(after, "animations"))
-        # A captured absent key differs from unavailable animation data.
-        def scale(values):
-            if key in values and values[key] is None:
-                return "unset"
-            return string_match(values.get(key), r"(?:[0-9]{1,4}(?:\.[0-9]{1,8})?|\.[0-9]{1,8})")
-
-        changed(key, scale(old), scale(new))
+        changed(key, animation_scale(old, key), animation_scale(new, key), include_unchanged=True)
     old, new = fields(data(before, "packages")), fields(data(after, "packages"))
     for key in ("installed", "enabled", "disabled"):
-        changed(f"package_count_{key}", metric(old, f"counts.{key}"), metric(new, f"counts.{key}"), "PASS")
-
-    def packages(values):
-        return {key: fields(value) for key, value in fields(values).items() if PACKAGE_ID.fullmatch(key)}
-
-    old_items, new_items = old.get("items"), new.get("items")
-    if not isinstance(old_items, dict) or not isinstance(new_items, dict):
-        differences["package_ids"] = result("UNKNOWN", "two reports", reason="complete inventory IDs unavailable")
-    else:
-        old_ids, new_ids = packages(old_items).keys(), packages(new_items).keys()
-        if added := sorted(new_ids - old_ids):
-            differences["new_packages"] = result("PASS", "two inventories", added)
-        if missing := sorted(old_ids - new_ids):
-            differences["missing_packages"] = result("WARN", "two inventories", missing)
-    old_items = packages(old_items if isinstance(old_items, dict) else old.get("known_items"))
-    new_items = packages(new_items if isinstance(new_items, dict) else new.get("known_items"))
-    for name in sorted(old_items.keys() & new_items):
-        old_item, new_item = old_items[name], new_items[name]
-
-        def state(item):
-            value = item.get("effective")
-            return value if value in ("enabled", "disabled") else None
-
-        def override(item):
-            value = item.get("override")
-            return value if type(value) is int and 0 <= value <= 4 else None
-
-        changed(f"{name}/effective", state(old_item), state(new_item))
-        changed(f"{name}/override", override(old_item), override(new_item))
-        previous, current = metric(old_item, "version_code"), metric(new_item, "version_code")
-        routine = (previous is not None and current is not None and current > previous
-                   and state(old_item) is not None and state(old_item) == state(new_item)
-                   and override(old_item) is not None and override(old_item) == override(new_item))
-        changed(f"{name}/version_code", previous, current, "PASS" if routine else "WARN")
+        changed(f"package_count_{key}", metric(old, f"counts.{key}"), metric(new, f"counts.{key}"),
+                "PASS", include_unchanged=True)
+    compare_packages(old, new, differences, changed)
+    differences["performance_comparability"] = compare_measurement_context(before, after)
     for check, paths in METRICS.items():
         for path in paths:
-            changed(f"{check}/{path}", metric(data(before, check), path), metric(data(after, check), path), "PASS")
-    for package in ("com.google.android.apps.tv.launcherx", "com.google.android.gms"):
+            changed(f"{check}/{path}", metric(data(before, check), path), metric(data(after, check), path),
+                    "PASS", include_unchanged=True, observation=True)
+    for package in PSS_PACKAGES:
         def pss_value(source):
             row = fields(fields(data(source, "pss")).get(package))
             values = row.get("data")
@@ -226,13 +324,19 @@ def compare(before, after):
                 return numeric(sum(values))
             return None
 
-        changed(f"pss/{package}", pss_value(before), pss_value(after), "PASS")
+        changed(f"pss/{package}", pss_value(before), pss_value(after), "PASS", include_unchanged=True, observation=True)
     return differences
 
 
 def read_report(path):
     with path.open(encoding="utf-8") as handle:
-        report = json.load(handle)
+        payload = handle.read(16 * 1024 * 1024 + 1)
+    if len(payload) > 16 * 1024 * 1024:
+        raise ValueError("Audit report exceeds the input size limit")
+    try:
+        report = json.loads(payload)
+    except RecursionError:
+        raise ValueError("Audit report nesting is too deep") from None
     if (not isinstance(report, dict) or report.get("schema_version") != SCHEMA
             or report.get("kind") != "tv-audit" or not isinstance(report.get("checks"), dict)
             or not isinstance(report.get("captured_at"), str)
@@ -246,17 +350,176 @@ def read_report(path):
     return report
 
 
+METRIC_LABELS = {
+    "cpu/busy_pct.median": ("CPU busy median", "%"),
+    "cpu/busy_pct.mean": ("CPU busy mean", "%"),
+    "cpu/busy_pct.min": ("CPU busy minimum", "%"),
+    "cpu/busy_pct.max": ("CPU busy maximum", "%"),
+    "cpu/iowait_pct.median": ("CPU I/O wait median", "%"),
+    "cpu/sample_interval_seconds": ("CPU sample interval", "s"),
+    "memory/total_kib": ("RAM total", "KiB"),
+    "memory/available_kib": ("Available RAM", "KiB"),
+    "memory/swap_total_kib": ("Swap total", "KiB"),
+    "memory/swap_used_kib": ("Swap used", "KiB"),
+    "zram/capacity_bytes": ("ZRAM capacity", "bytes"),
+    "zram/logical_bytes": ("ZRAM logical data", "bytes"),
+    "zram/compressed_bytes": ("ZRAM compressed data", "bytes"),
+    "zram/physical_bytes": ("ZRAM physical memory", "bytes"),
+    "thermal/cpu_max_c": ("Maximum CPU temperature", "deg C"),
+    "thermal/status": ("Android thermal status", "level"),
+    "storage/total_kib": ("Data partition size", "KiB"),
+    "storage/used_kib": ("Data partition used", "KiB"),
+    "storage/available_kib": ("Data partition available", "KiB"),
+    "load/one_minute": ("One-minute load average", "load"),
+    "load/five_minutes": ("Five-minute load average", "load"),
+    "load/fifteen_minutes": ("Fifteen-minute load average", "load"),
+    **{f"pss/{key}": (f"PSS ({key})", "KiB") for key in PSS_PACKAGES},
+}
+
+
+def cell(value):
+    if value is None:
+        return "-"
+    if isinstance(value, (dict, list, bool)):
+        value = json.dumps(value, ensure_ascii=False, sort_keys=True)
+    value = escape(str(value)).replace(chr(92), chr(92) * 2).replace("|", chr(92) + "|")
+    value = CONTROL.sub("", value).replace("\n", " ")
+    return re.sub(r"([\[\]\x60*])", lambda match: chr(92) + match[0], value)
+
+
+def table(lines, title, headings, rows):
+    rows = list(rows)
+    if rows:
+        lines.extend(("", f"## {title}", "", "| " + " | ".join(headings) + " |",
+                      "| " + " | ".join("---" for _ in headings) + " |"))
+        lines.extend("| " + " | ".join(map(cell, row)) + " |" for row in rows)
+
+
+def markdown_comparison(lines, checks):
+    table(lines, "Configuration consistency", ("Field", "Outcome", "Before", "After"), (
+        (key, row.get("outcome"), fields(row["data"]).get("before"), fields(row["data"]).get("after"))
+        for key in CONFIGURATION if (row := checks.get(key))
+    ))
+    if row := checks.get("package_comparison"):
+        values = row["data"]
+        table(lines, "Package inventory", ("Added", "Removed", "Shared", "Unchanged", "Modified", "Not compared"),
+              [tuple(values[key] for key in ("added", "removed", "shared", "unchanged", "modified", "not_compared"))])
+        table(lines, "Package changes by field", ("Field", "Unchanged", "Changed", "Not compared"), (
+            (key, counts["unchanged"], counts["changed"], counts["not_compared"])
+            for key, counts in values["fields"].items()
+        ))
+        if row["reason"]:
+            lines.extend(("", cell(row["reason"])))
+    table(lines, "Package changes", ("Field", "Before", "After"), (
+        (key, row["data"].get("before"), row["data"].get("after"))
+        for key, row in checks.items() if key.endswith(("/effective", "/override", "/version_code"))
+        and isinstance(row["data"], dict) and row.get("assessment") != "observational"
+    ))
+    for key, label in (("new_packages", "Added package IDs"), ("missing_packages", "Removed package IDs")):
+        if key in checks:
+            lines.extend(("", f"**{label}**", *[f"- {cell(name)}" for name in checks[key]["data"]]))
+    if row := checks.get("performance_comparability"):
+        context = row["data"]
+        lines.extend(("", f"**Performance comparability - {cell(context['assessment'])}**", "", cell(row["reason"])))
+        table(lines, "Sampling and workload context", ("Field", "Before", "After"), (
+            (key.replace("_", " "), previous, context["after"][key])
+            for key, previous in context["before"].items()
+        ))
+    table(lines, "Performance differences", ("Observation", "Unit", "Before", "After", "Delta"), (
+        (*METRIC_LABELS[key], row["data"]["before"], row["data"]["after"],
+         f"{row['data']['delta']:+g}" + (" pp" if METRIC_LABELS[key][1] == "%" else ""))
+        for key, row in checks.items() if (key in METRIC_LABELS and isinstance(row["data"], dict)
+                                           and row.get("assessment") == "observational")
+    ))
+    grouped = Counter()
+    for key, row in checks.items():
+        if row.get("outcome") == "not_compared":
+            group = ("Performance metrics" if row.get("assessment") == "observational" else
+                     f"Package {key.rsplit('/', 1)[1]}" if "/" in key else "Configuration and counts")
+            grouped[group] += 1
+    table(lines, "Fields not compared", ("Group", "Unavailable or incomparable fields"), sorted(grouped.items()))
+    table(lines, "Policy and comparison limits", ("Check", "Status", "Evidence"), (
+        (key, row["status"], row["data"] or row["reason"])
+        for key, row in checks.items() if key in {"protected_packages", "device_comparability", "package_ids"}
+    ))
+
+
+def markdown_observations(lines, report):
+    checks = report["checks"]
+    observations = []
+    for key, (label, unit) in METRIC_LABELS.items():
+        check, path = key.split("/", 1)
+        if check == "pss":
+            continue
+        value = metric(data(report, check), path)
+        if value is not None:
+            observations.append((label, value, unit))
+    for key, label in (("processes", "D-state processes"), ("threads", "D-state threads")):
+        if (value := metric(data(report, key), "d_state")) is not None:
+            observations.append((label, value, "tasks"))
+    for key, label in (("jobs", "Registered jobs"), ("alarm_batches", "Pending alarm batches")):
+        if (value := numeric(data(report, key))) is not None:
+            observations.append((label, value, "count"))
+    for key in PSS_PACKAGES:
+        values = fields(fields(data(report, "pss")).get(key)).get("data")
+        if values:
+            observations.append((f"PSS ({key})", values, "KiB per reported process"))
+    table(lines, "Performance observations", ("Measurement", "Value", "Unit"), observations)
+    context = report.get("measurement_context", {})
+    table(lines, "Sampling and workload context", ("Field", "Value"),
+          ((key.replace("_", " "), value) for key, value in context.items()))
+    counts = fields(data(report, "packages")).get("counts", {})
+    table(lines, "Package inventory", ("Category", "Count"), counts.items())
+    health = {"identity", "bootloader", "verified_boot", "selinux", "shell_identity", "home",
+              "animations", "protected_packages", "owner_profile", "webview", "android_tv_services"}
+    table(lines, "Health and configuration checks", ("Check", "Status", "Evidence"), (
+        (key, row["status"], row["data"] if row["data"] is not None else row["reason"])
+        for key, row in checks.items() if key in health
+    ))
+    table(lines, "Additional observations", ("Check", "Status", "Evidence"), (
+        (key, row["status"], row["data"] if row["data"] is not None else row["reason"])
+        for key, row in checks.items() if key not in health and not key.startswith(("dns_", "ipv"))
+        and key not in {"packages", "pss", "uptime", "processes", "threads", "jobs", "alarm_batches", "media_sessions",
+                        "media_sessions_after", "home_foreground", "home_foreground_after",
+                        *{name.split("/", 1)[0] for name in METRIC_LABELS}}
+        and row["status"] in {"PASS", "WARN", "FAIL"}
+    ))
+    table(lines, "Host-originated DNS controls", ("Control", "Record", "Transport", "Local response",
+                                                "Upstream response", "Filtering attribution", "Reason"), (
+        (row["data"].get("control"), row["data"].get("record"), row["data"].get("transport"),
+         row["data"]["local"], row["data"]["upstream"], row["data"].get("filtering_attribution"), row["reason"])
+        for key, row in checks.items() if key.startswith("dns_") and isinstance(row["data"], dict)
+    ))
+    table(lines, "Android connectivity and routes", ("Check", "Source", "Status", "Evidence"), (
+        (key, row["source"], row["status"], row["data"] if row["data"] is not None else row["reason"])
+        for key, row in checks.items() if key.startswith("ipv")
+    ))
+    table(lines, "Unavailable, unknown or omitted diagnostics", ("Check", "Status", "Reason"), (
+        (key, row["status"], row["reason"])
+        for key, row in checks.items() if row["status"] in {"UNAVAILABLE", "UNKNOWN", "NOT TESTED"}
+        and not key.startswith(("dns_", "ipv"))
+    ))
+    table(lines, "Manual functional acceptance", ("Function", "Owner status"), fields(
+        report.get("functional_acceptance")).items())
+
+
 def markdown(report):
-    lines = ["# Xiaomi TV audit", "", f"Toolkit {report['toolkit_version']}",
-             f"Captured {report['captured_at']}", "", "## Status summary", ""]
-    lines.extend(f"- {key} · {value}" for key, value in report["summary"].items())
-    for section in ("provenance", "checks", "differences", "functional_acceptance",
-                    "limitations", "recommended_actions"):
-        if section in report:
-            # Indented code prevents report values from turning into Markdown or HTML.
-            lines.extend(("", f"## {section.replace('_', ' ').capitalize()}", ""))
-            content = json.dumps(report[section], ensure_ascii=False, indent=2, sort_keys=True)
-            lines.extend(f"    {line}" for line in content.splitlines())
+    lines = ["# Xiaomi TV audit", "", f"Toolkit {cell(report['toolkit_version'])}",
+             f"Captured {cell(report['captured_at'])}"]
+    comparing = report.get("kind") == "baseline-comparison"
+    table(lines, "Status summary", ("Status", "Count"), report["summary"].items())
+    if comparing:
+        lines.extend(("", "Statuses describe comparison results. Performance deltas are observations."))
+        markdown_comparison(lines, report["checks"])
+    else:
+        markdown_observations(lines, report)
+        if "differences" in report:
+            lines.extend(("", "# Baseline comparison"))
+            markdown_comparison(lines, report["differences"])
+    table(lines, "Evidence provenance", ("Field", "Value"), fields(report.get("provenance")).items())
+    for key, title in (("limitations", "Limitations"), ("recommended_actions", "Recommended actions")):
+        if report.get(key):
+            lines.extend(("", f"## {title}", "", *(f"- {cell(line)}" for line in report[key])))
     return "\n".join(lines) + "\n"
 
 
@@ -310,7 +573,9 @@ def publish(report, args, toolkit):
         return
     ext = "md" if args.format == "markdown" else "json"
     if args.output:
-        path = args.output.resolve()
+        if args.output.is_symlink() or args.output.exists():
+            raise FileExistsError(errno.EEXIST, "Report destination already exists")
+        path = args.output.parent.resolve(strict=True) / args.output.name
     else:
         base = Path(os.environ.get("LOCALAPPDATA", Path.home())) if os.name == "nt" else Path.home()
         folder = base / ".xiaomi-tv-audits"
@@ -326,8 +591,8 @@ def publish(report, args, toolkit):
     if os.name == "nt":
         check_windows_acl(path.parent)
     else:
-        mode = path.parent.stat().st_mode
-        if mode & 0o077:
+        parent_stat = path.parent.stat()
+        if parent_stat.st_uid != os.geteuid() or parent_stat.st_mode & 0o077:
             raise ValueError("Report parent must be private (chmod 700)")
     try:
         toolkit.durable_write(path, output.encode("utf-8"))
@@ -335,7 +600,11 @@ def publish(report, args, toolkit):
         if os.name == "nt" and getattr(error, "winerror", None) in (1, 50):
             raise ValueError("Report destination must support hard links, such as local NTFS") from None
         raise
-    print(f"Saved {path.name}")
+    location = str(path) if args.show_saved_path else path.name
+    print("Saved " + (location if location.isprintable() else ascii(location)))
+    if not args.output and not args.show_saved_path:
+        private_dir = r"$env:LOCALAPPDATA\.xiaomi-tv-audits" if os.name == "nt" else "~/.xiaomi-tv-audits"
+        print(f"Default report directory: {private_dir}. Use --show-saved-path for the absolute path.")
 
 
 def add_commands(sub):
@@ -366,9 +635,17 @@ def add_commands(sub):
         destination = command.add_mutually_exclusive_group()
         destination.add_argument("--stdout", action="store_true")
         destination.add_argument("--output", type=Path)
+        command.add_argument("--show-saved-path", action="store_true",
+                             help="Print the absolute saved path locally; incompatible with --stdout")
+
+
+def check_report_options(args):
+    if args.stdout and args.show_saved_path:
+        raise ValueError("--show-saved-path requires a saved report; omit --stdout")
 
 
 def comparison_command(args, toolkit):
+    check_report_options(args)
     before, after = read_report(args.baseline), read_report(args.current)
     diffs = compare(before, after)
     report = {
@@ -385,6 +662,7 @@ def comparison_command(args, toolkit):
 def audit_command(adb, args, toolkit):
     from audit_device import collect
 
+    check_report_options(args)
     if not 0.25 <= args.interval <= 15:
         raise ValueError("Sample interval must be 0.25–15 seconds")
     before = read_report(args.baseline) if args.baseline else None

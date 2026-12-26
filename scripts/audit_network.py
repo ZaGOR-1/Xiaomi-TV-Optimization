@@ -358,6 +358,35 @@ def default_dns_path(text):
             "private_dns_active": active_mode[1] == "true" if active_mode else None}
 
 
+def dns_result(tag, record, transport, local, upstream, evidence):
+    allow = tag.startswith("allow_")
+    matching_observations = bool(evidence and upstream == "ADDRESS" and local == "NXDOMAIN")
+    attribution = "not_applicable" if allow else "unconfirmed"
+    if local in {"TIMEOUT", "NETWORK_ERROR"}:
+        status, reason = "UNAVAILABLE", "Host resolver did not return a usable response"
+    elif local in {"INVALID_RESPONSE", "TRUNCATED"}:
+        status, reason = "UNKNOWN", "The host response could not be classified"
+    elif allow:
+        status = "PASS" if local == "ADDRESS" else "WARN"
+        reason = None if local == "ADDRESS" else "Allow control did not return an address for this query type"
+    elif local == "ADDRESS":
+        status, reason = "WARN", "Block control returned an address; address or interception policy is unverified"
+    else:
+        status = "UNKNOWN"
+        if matching_observations:
+            reason = "Responses match the supplied rule, but the resolver's active list is unverified"
+        elif local == "NXDOMAIN":
+            reason = "NXDOMAIN was observed; upstream and active-rule evidence do not establish intentional filtering"
+        else:
+            reason = "This DNS response does not establish intentional filtering"
+    return result(status, "host DNS probe", {
+        "origin": "host", "control": tag, "record": record, "transport": transport,
+        "local": local, "upstream": upstream, "filtering_attribution": attribution,
+        "matching_list_rule": evidence, "consistent_with_list_filtering": matching_observations,
+        "resolver_list_link_verified": False,
+    }, reason)
+
+
 def collect_network(adb, args):
     checks = {}
     if args.network or args.ipv4_target or args.ipv6_target:
@@ -365,13 +394,13 @@ def collect_network(adb, args):
         checks["default_dns_path"] = probe("Android default link properties", lambda: default_dns_path(
             adb.shell("dumpsys", "connectivity")))
         for flag, target in (("-4", args.ipv4_target), ("-6", args.ipv6_target)):
-            checks[f"ipv{flag[1]}_default_route"] = probe("Android ip route", lambda: {
+            checks[f"ipv{flag[1]}_default_route"] = probe("Android route configuration", lambda: {
                 "present": any(line.startswith("default ") for line in
                                adb.shell("ip", flag, "route", "show", "table", "all").splitlines())
             })
-            check = result("NOT TESTED", "Android ICMP", reason="no target supplied")
+            check = result("NOT TESTED", "Android-originated ICMP", reason="no target supplied")
             if target:
-                check = probe("Android ICMP", lambda: bool(re.search(
+                check = probe("Android-originated ICMP", lambda: bool(re.search(
                     r"\b[1-9]\d* (?:packets )?received\b",
                     adb.shell("ping" if flag == "-4" else "ping6", "-c", "1", "-W", "2", str(literal(target))),
                 )))
@@ -391,20 +420,8 @@ def collect_network(adb, args):
                     local = query(args.resolver, args.resolver_port, domain, record, transport, args.timeout)
                     upstream = query(args.upstream, args.upstream_port, domain, record, transport, args.timeout) \
                         if args.upstream else None
-                    matching_observations = bool(evidence and upstream == "ADDRESS" and local == "NXDOMAIN")
-                    if local in {"TIMEOUT", "NETWORK_ERROR"}:
-                        status = "UNAVAILABLE"
-                    elif local in {"INVALID_RESPONSE", "TRUNCATED"}:
-                        status = "UNKNOWN"
-                    elif tag.startswith("allow_"):
-                        status = "PASS" if local == "ADDRESS" else "WARN"
-                    else:
-                        status = "WARN" if local == "ADDRESS" else "UNKNOWN"
-                    checks[f"dns_{tag}_{record}_{transport.lower()}"] = result(
-                        status, "host DNS probe", {"local": local, "upstream": upstream,
-                                                  "matching_list_rule": evidence,
-                                                  "consistent_with_list_filtering": matching_observations,
-                                                  "resolver_list_link_verified": False},
+                    checks[f"dns_{tag}_{record}_{transport.lower()}"] = dns_result(
+                        tag, record, transport, local, upstream, evidence,
                     )
     if not checks:
         checks["network"] = result("NOT TESTED", "network audit", reason="opt-in")

@@ -166,6 +166,8 @@ def pressure(text):
     ):
         values[name] = {"avg10": float(some), "avg60": float(medium), "avg300": float(long),
                         "total_us": int(total)}
+    if text and len(values) != len(text.splitlines()):
+        raise ValueError("Unrecognized or duplicate pressure rows")
     return values or None
 
 
@@ -184,9 +186,7 @@ def collect(shell, count, interval):
     checks = {
         "cpu": probe("/proc/stat", lambda: sample_cpu(shell, count, interval)),
         "cpu_policy": probe("CPU sysfs, CPU0 policy", lambda: frequency(shell)),
-        "memory_pressure": probe("/proc/pressure/memory", lambda: pressure(
-            shell("cat", "/proc/pressure/memory"))),
-        "io_pressure": probe("/proc/pressure/io", lambda: pressure(shell("cat", "/proc/pressure/io"))),
+
         "swap_devices": probe("/proc/swaps", lambda: swap_devices(shell("cat", "/proc/swaps"))),
         "load": probe("/proc/loadavg", lambda: load(shell("cat", "/proc/loadavg"))),
         "memory": probe("/proc/meminfo", lambda: memory(shell("cat", "/proc/meminfo"))),
@@ -199,6 +199,9 @@ def collect(shell, count, interval):
         "processes": probe("ps", lambda: tasks(shell("ps", "-A", "-o", "PID,VSZ,STAT,ARGS"))),
         "threads": probe("ps -T", lambda: tasks(shell("ps", "-AT", "-o", "PID,TID,VSZ,STAT,ARGS"))),
     }
+    for resource in ("cpu", "memory", "io"):
+        path = f"/proc/pressure/{resource}"
+        checks[f"{resource}_pressure"] = probe(path, lambda: pressure(shell("cat", path)))
     checks["pss"] = result("PASS", "dumpsys meminfo (KiB)", {
         package: probe("dumpsys meminfo", lambda: pss(shell("dumpsys", "meminfo", package)))
         for package in ("com.google.android.apps.tv.launcherx", "com.google.android.gms")
