@@ -104,7 +104,14 @@ class ToolkitTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.directory = Path(self.tmp.name)
         self.fake = FakeAdb()
-        replacement = patch.object(tv.subprocess, "run", side_effect=self.fake.run)
+        real_run = tv.subprocess.run
+
+        def run(argv, **kwargs):
+            if argv[0] == "pwsh.exe":
+                return real_run(argv, **kwargs)
+            return self.fake.run(argv, **kwargs)
+
+        replacement = patch.object(tv.subprocess, "run", side_effect=run)
         replacement.start()
         self.addCleanup(replacement.stop)
         e = patch.dict(os.environ, {"HOME": str(self.directory)})

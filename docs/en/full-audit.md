@@ -22,6 +22,8 @@ JSON is written by default in `$env:LOCALAPPDATA\.xiaomi-tv-audits` on Windows a
 
 ## Compare and migrate
 
+Comparison inputs are untrusted. The tool matches package identifiers internally, then displays repository-published package IDs or opaque `package-N` labels local to one comparison. Labels can change between comparisons. Imported provenance, summaries and existing differences do not control output. The current protected-package result is recomputed using the repository registry and inventory evidence. A partial inventory leaves compliance UNKNOWN unless it contains adverse or contradictory evidence. A fresh TV audit keeps its own live policy result when a baseline is attached.
+
 ~~~powershell
 py -3 scripts/tv_toolkit.py compare-baseline .\devices\mitv-moor2\reference-2026-12-14.json .\devices\mitv-moor2\reference-2026-12-26.json --format markdown --stdout
 ~~~
@@ -38,7 +40,7 @@ Keep v0.2.0 snapshots and journals for [recovery](backup-restore.md). Capture a 
 
 The comparison displays before, after and delta for numerical observations, with units. It records the sample count, interval, uptime and the available HOME and media-session context. Differing or missing conditions limit comparison. Even when recorded conditions match, the values remain observational. Status counts in a comparison describe comparison results. They do not rate device health.
 
-CPU busy excludes idle and I/O wait. I/O wait is summarized separately. Load average includes uninterruptible tasks, which can be numerous on this firmware. The process and thread counts use zero virtual size and bracketed names as a heuristic for kernel-like tasks. Do not terminate them. CPU frequency is a point sample from CPU0. Use available RAM, scoped PSS and ZRAM logical, compressed and physical memory separately. Logs provide bounded counts. An empty crash buffer describes the inspected sample. A missing or restricted metric appears with its own status. Use [performance methodology](performance.md) to design a controlled comparison.
+CPU busy excludes idle and I/O wait. I/O wait is summarized separately. Load average includes uninterruptible tasks, which can be numerous on this firmware. The process and thread counts use zero virtual size and bracketed names as a heuristic for kernel-like tasks. Do not terminate them. CPU frequency is a point sample from CPU0. Use available RAM, scoped PSS and ZRAM logical, compressed and physical memory separately. Logs provide bounded counts. An empty crash buffer describes the inspected sample. A missing or restricted metric appears with its own status. Use [performance methodology](performance.md) to design a controlled comparison. A blank crash dump counts as empty only if recognized buffer metadata confirms zero usage. Missing or nonzero usage leaves a blank dump unverified.
 
 Run the [functional checklist](package-audit.md) at the television. Copy the [status-only acceptance template](../../examples/acceptance.example.json) to a private location. Record PASS, FAIL or NOT TESTED and pass `--acceptance PATH`. Missing keys default to NOT TESTED. The sample template starts with every function NOT TESTED.
 

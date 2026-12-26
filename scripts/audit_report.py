@@ -1,6 +1,5 @@
 """Structured audit results, report publication and offline comparison."""
 
-import errno
 import ipaddress
 import json
 import math
@@ -12,6 +11,8 @@ from datetime import datetime
 from html import escape
 from pathlib import Path
 from uuid import uuid4
+
+from private_output import new_destination, private_directory, private_home
 
 version = "0.3.0"
 SCHEMA = 1
@@ -94,6 +95,10 @@ def probe(source, collect):
     return result("PASS", source, data)
 
 
+def raw_data(report, name):
+    return fields(report["checks"].get(name)).get("data")
+
+
 def data(report, name):
     row = report["checks"].get(name, {})
     return row.get("data") if row.get("status") in {"PASS", "WARN", "FAIL"} else None
@@ -133,21 +138,63 @@ def string_match(value, pattern):
     return value if isinstance(value, str) and re.fullmatch(pattern, value) else None
 
 
-def imported_policy(report):
-    row = fields(report["checks"].get("protected_packages"))
-    raw = fields(row.get("data"))
-    # Use the checked-in registry as an allowlist for imported policy output.
+def policy_spec():
     root = Path(__file__).resolve().parents[1]
-    spec = json.loads((root / "devices/mitv-moor2/device.json").read_text(encoding="utf-8"))
-    safe = {}
-    for key in ("missing", "unexpected_disabled", "historical_exceptions"):
-        items = raw.get(key)
-        if isinstance(items, list):
-            safe[key] = sorted(set(x for x in items if isinstance(x, str) and x in spec["protected"]))
-    status = row.get("status", "UNKNOWN")
-    if status not in STATUSES:
-        status = "UNKNOWN"
-    return result(status, "current report policy", safe)
+    return json.loads((root / "devices/mitv-moor2/device.json").read_text(encoding="utf-8"))
+
+
+def evaluate_protected(items, complete, protected):
+    disabled = {name for name in protected & items.keys() if items[name]["effective"] == "disabled"}
+    exceptions = disabled & {"com.duokan.factorytest"}
+    missing = protected - items.keys() if complete else set()
+    unexpected = disabled - exceptions
+    evidence = {"missing": sorted(missing), "unexpected_disabled": sorted(unexpected),
+                "historical_exceptions": sorted(exceptions)}
+    status = ("FAIL" if missing or unexpected else "UNKNOWN" if not complete else
+              "WARN" if exceptions else "PASS")
+    return result(status, "repository protected-package policy", evidence,
+                  None if complete else "complete inventory evidence unavailable")
+
+
+def imported_policy(report):
+    spec = policy_spec()
+    identity = fields(data(report, "identity"))
+    applicable = all(identity.get(key) == spec[key] for key in ("model", "product", "device", "firmware", "sdk"))
+    inventory = fields(raw_data(report, "packages"))
+    items, complete = package_inventory(inventory)
+    protected = set(spec["protected"])
+    decision = (evaluate_protected(items, complete, protected) if applicable else
+                result("UNKNOWN", "repository protected-package policy",
+                       {"missing": [], "unexpected_disabled": [], "historical_exceptions": []},
+                       "firmware-specific policy unverified"))
+    row = fields(report["checks"].get("protected_packages"))
+    expected = decision["data"]
+    if row.get("data") is not None and not isinstance(row["data"], dict):
+        return result("FAIL", decision["source"], expected, "malformed protected-package claims")
+    claims = fields(row.get("data"))
+    for key in expected:
+        if key not in claims:
+            continue
+        supplied = claims[key]
+        if not isinstance(supplied, list) or any(not isinstance(name, str) for name in supplied):
+            return result("FAIL", decision["source"], expected, "malformed protected-package claims")
+        known = set(supplied)
+        if (len(known) != len(supplied) or not known <= protected
+                or (applicable and complete and known != set(expected[key]))
+                or (key != "historical_exceptions" and bool(known))):
+            return result("FAIL", decision["source"], expected,
+                          "claimed protected-package findings are inconsistent or adverse")
+        if key == "historical_exceptions" and (
+            not known <= {"com.duokan.factorytest"}
+            or any(items[name]["effective"] == "enabled" for name in known & items.keys())
+            or (complete and not known <= items.keys())
+        ):
+            return result("FAIL", decision["source"], expected, "protected exception contradicts inventory evidence")
+    if row.get("status") == "FAIL" and decision["status"] != "FAIL":
+        return result("FAIL", decision["source"], expected, "declared failure conflicts with inventory evidence")
+    if row.get("status") == "PASS" and decision["status"] == "WARN":
+        return result("FAIL", decision["source"], expected, "declared PASS conflicts with protected-package exception")
+    return decision
 
 
 CONFIGURATION = ("firmware", "sdk", "security_patch", "home", *ANIMATION_KEYS)
@@ -206,26 +253,40 @@ def package_fields(row):
 
 
 def package_inventory(row):
-    complete = isinstance(row.get("items"), dict) and bool(row["items"])
+    complete = "items" in row
     values = fields(row.get("items" if complete else "known_items"))
     safe = {key: package_fields(value) for key, value in values.items()
-            if len(key) <= 255 and PACKAGE_ID.fullmatch(key) and isinstance(value, dict)
-            and any(field in value for field in ("effective", "override", "version_code"))}
-    # Older schema-v1 captures can omit counts. An explicitly inconsistent count is incomplete.
-    installed = fields(row.get("counts")).get("installed", len(values))
-    return safe, complete and len(safe) == len(values) == installed
+            if len(key) <= 255 and PACKAGE_ID.fullmatch(key) and isinstance(value, dict)}
+    counts = fields(row.get("counts"))
+    enabled = sum(entry["effective"] == "enabled" for entry in safe.values())
+    disabled = sum(entry["effective"] == "disabled" for entry in safe.values())
+    consistent = (type(counts.get("installed")) is int and counts["installed"] == len(values)
+                  and counts.get("enabled") == enabled and counts.get("disabled") == disabled
+                  and all(type(counts.get(key)) is int for key in ("enabled", "disabled")))
+    return safe, complete and bool(values) and consistent and enabled + disabled == len(safe) == len(values)
 
 
 def compare_packages(old, new, differences, changed):
     old_items, old_full = package_inventory(old)
     new_items, new_full = package_inventory(new)
     complete = old_full and new_full
+    # IDs remain useful for matching in memory. Only repository-published IDs
+    # or report-local ordinal labels can reach check keys and rendered values.
+    public = set(policy_spec()["protected"])
+    root = Path(__file__).resolve().parents[1]
+    public.update(json.loads((root / "profiles/owner-baseline.json").read_text(encoding="utf-8"))["packages"])
+    labels = {name: f"package-{index}" for index, name in enumerate(
+        sorted((old_items.keys() | new_items.keys()) - public), 1)}
+
+    def label(name):
+        return labels.get(name, name)
+
     added = sorted(new_items.keys() - old_items.keys()) if complete else None
     removed = sorted(old_items.keys() - new_items.keys()) if complete else None
     if added:
-        differences["new_packages"] = result("PASS", "two inventories", added)
+        differences["new_packages"] = result("PASS", "two inventories", [label(name) for name in added])
     if removed:
-        differences["missing_packages"] = result("WARN", "two inventories", removed)
+        differences["missing_packages"] = result("WARN", "two inventories", [label(name) for name in removed])
     if not complete:
         differences["package_ids"] = result("UNKNOWN", "two reports", reason="complete inventory IDs unavailable")
     unchanged, modified, not_compared = 0, 0, 0
@@ -252,7 +313,7 @@ def compare_packages(old, new, differences, changed):
             field_counts[key][outcome] += 1
             routine = (key == "version_code" and outcome == "changed" and current[key] > previous[key]
                        and states["effective"] == states["override"] == "unchanged")
-            changed(f"{name}/{key}", previous[key], current[key], "PASS" if routine else "WARN")
+            changed(f"{label(name)}/{key}", previous[key], current[key], "PASS" if routine else "WARN")
     reason = None if complete and not any(row["not_compared"] for row in field_counts.values()) else (
         "Counts of shared packages describe available fields; some inventory or package details are incomplete")
     differences["package_comparison"] = result("UNKNOWN" if reason else "PASS", "two inventories", {
@@ -263,8 +324,12 @@ def compare_packages(old, new, differences, changed):
     }, reason)
 
 
-def compare(before, after):
-    differences = {"protected_packages": imported_policy(after)}
+def compare(before, after, *, live_policy=None):
+    # A fresh collector supplies its policy via this call argument, never from file metadata.
+    differences = {"protected_packages": live_policy if live_policy is not None else imported_policy(after)}
+    baseline_policy = imported_policy(before)
+    if baseline_policy["status"] == "FAIL":
+        differences["baseline_protected_packages"] = baseline_policy
 
     def changed(name, old, new, severity="WARN", *, include_unchanged=False, observation=False):
         if old is None or new is None:
@@ -289,9 +354,17 @@ def compare(before, after):
         differences["device_comparability"] = result("FAIL", "two reports",
                                                       reason="device family differs or is unknown")
         return differences
-    for key, pattern in (("firmware", FIRMWARE), ("sdk", r"[0-9]{1,3}")):
-        changed(key, string_match(old_id.get(key), pattern), string_match(new_id.get(key), pattern),
-                include_unchanged=True)
+    firmware = policy_spec()["firmware"]
+    old_fw, new_fw = (string_match(row.get("firmware"), FIRMWARE) for row in (old_id, new_id))
+
+    def firmware_label(value):
+        return value if value in (None, firmware) else "other build"
+
+    changed("firmware", firmware_label(old_fw), firmware_label(new_fw), include_unchanged=True)
+    if old_fw != new_fw and firmware_label(old_fw) == firmware_label(new_fw) == "other build":
+        differences["firmware"].update(status="WARN", outcome="changed", reason="Firmware build changed")
+    changed("sdk", string_match(old_id.get("sdk"), r"[0-9]{1,3}"),
+            string_match(new_id.get("sdk"), r"[0-9]{1,3}"), include_unchanged=True)
     old_os, new_os = fields(data(before, "android")), fields(data(after, "android"))
     changed("security_patch", string_match(old_os.get("security_patch"), r"\d{4}-\d{2}-\d{2}"),
             string_match(new_os.get("security_patch"), r"\d{4}-\d{2}-\d{2}"), include_unchanged=True)
@@ -306,7 +379,7 @@ def compare(before, after):
     old, new = fields(data(before, "animations")), fields(data(after, "animations"))
     for key in ANIMATION_KEYS:
         changed(key, animation_scale(old, key), animation_scale(new, key), include_unchanged=True)
-    old, new = fields(data(before, "packages")), fields(data(after, "packages"))
+    old, new = fields(raw_data(before, "packages")), fields(raw_data(after, "packages"))
     for key in ("installed", "enabled", "disabled"):
         changed(f"package_count_{key}", metric(old, f"counts.{key}"), metric(new, f"counts.{key}"),
                 "PASS", include_unchanged=True)
@@ -328,26 +401,93 @@ def compare(before, after):
     return differences
 
 
-def read_report(path):
-    with path.open(encoding="utf-8") as handle:
-        payload = handle.read(16 * 1024 * 1024 + 1)
-    if len(payload) > 16 * 1024 * 1024:
-        raise ValueError("Audit report exceeds the input size limit")
+def read_input_json(path, limit):
+    def unique_keys(pairs):
+        value = dict(pairs)
+        if len(value) != len(pairs):
+            raise ValueError("Duplicate JSON keys")
+        return value
+
+    def reject_constant(_value):
+        raise ValueError("Non-finite JSON number")
+
+    with path.open("rb") as handle:
+        payload = handle.read(limit + 1)
+    if len(payload) > limit:
+        raise ValueError("JSON input exceeds the size limit")
     try:
-        report = json.loads(payload)
-    except RecursionError:
-        raise ValueError("Audit report nesting is too deep") from None
-    if (not isinstance(report, dict) or report.get("schema_version") != SCHEMA
-            or report.get("kind") != "tv-audit" or not isinstance(report.get("checks"), dict)
-            or not isinstance(report.get("captured_at"), str)
+        return json.loads(payload.decode("utf-8"), object_pairs_hook=unique_keys, parse_constant=reject_constant)
+    except (RecursionError, UnicodeError, ValueError):
+        raise ValueError("Invalid, ambiguous or excessively nested JSON input") from None
+
+
+def validate_inventory(row):
+    if not isinstance(row, dict) or ("items" in row and "known_items" in row):
+        raise ValueError("Invalid package inventory structure")
+    counts = row.get("counts")
+    keys = ("installed", "enabled", "disabled")
+    if not isinstance(counts, dict) or any(type(counts.get(key)) is not int or
+                                           not 0 <= counts[key] <= 100_000 for key in keys):
+        raise ValueError("Invalid package counts")
+    if counts["installed"] < 1 or counts["installed"] != counts["enabled"] + counts["disabled"]:
+        raise ValueError("Inconsistent package counts")
+    origins = ("system", "third_party")
+    if any(key in counts for key in origins) and (
+        any(type(counts.get(key)) is not int or not 0 <= counts[key] <= counts["installed"] for key in origins)
+        or sum(counts[key] for key in origins) != counts["installed"]
+    ):
+        raise ValueError("Inconsistent package origin counts")
+    key = "items" if "items" in row else "known_items"
+    values = row.get(key, {})
+    if not isinstance(values, dict) or len(values) > counts["installed"]:
+        raise ValueError("Invalid package inventory entries")
+    for name, entry in values.items():
+        if not 1 <= len(name) <= 255 or not PACKAGE_ID.fullmatch(name) or not isinstance(entry, dict):
+            raise ValueError("Malformed package inventory entry")
+        typed = package_fields(entry)
+        if (typed["effective"] is None or any(typed[key] != entry.get(key) or
+                                             type(typed[key]) is not type(entry.get(key)) for key in typed)
+                or typed["override"] in (2, 3, 4) and typed["effective"] != "disabled"
+                or typed["override"] == 1 and typed["effective"] != "enabled"):
+            raise ValueError("Invalid package state or version")
+    if "items" in row and not package_inventory(row)[1]:
+        raise ValueError("Complete package inventory does not match its counts")
+    if any(sum(entry["effective"] == state for entry in values.values()) > counts[state]
+           for state in ("enabled", "disabled")):
+        raise ValueError("Known package states exceed inventory counts")
+
+
+def read_report(path):
+    report = read_input_json(path, 16 * 1024 * 1024)
+    if (not isinstance(report, dict) or type(report.get("schema_version")) is not int
+            or report["schema_version"] != SCHEMA or report.get("kind") != "tv-audit"
+            or not isinstance(report.get("checks"), dict) or not isinstance(report.get("captured_at"), str)
             or any(not isinstance(row, dict) or row.get("status") not in STATUSES
                    for row in report["checks"].values())):
         raise ValueError("Unsupported or malformed audit report")
+    package_row = raw_data(report, "packages")
+    if package_row is not None:
+        if report["checks"]["packages"]["status"] not in ("PASS", "WARN"):
+            raise ValueError("Package inventory contradicts its availability status")
+        validate_inventory(package_row)
+    identity = raw_data(report, "identity")
+    if not isinstance(identity, dict) or any(not isinstance(identity.get(key), str) for key in (
+        "model", "device", "product", "firmware", "sdk",
+    )) or not string_match(identity["firmware"], FIRMWARE) or not string_match(identity["sdk"], r"[0-9]{1,3}"):
+        raise ValueError("Invalid report identity")
     stamp = report["captured_at"]
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2}))?", stamp):
         raise ValueError("Invalid report timestamp")
     datetime.fromisoformat(stamp.replace("Z", "+00:00"))
-    return report
+    # Return only the evidence used by comparison. Imported metadata, reasons,
+    # summaries and already-rendered differences are never presentation inputs.
+    allowed = {"identity", "android", "packages", "protected_packages", "home", "animations", "uptime",
+               "home_foreground", "home_foreground_after", "media_sessions", "media_sessions_after",
+               "pss", *METRICS}
+    return {"captured_at": stamp, "checks": {
+        key: {"status": row["status"], "data": row.get("data")}
+        for key, row in report["checks"].items() if key in allowed
+    }}
 
 
 METRIC_LABELS = {
@@ -440,7 +580,7 @@ def markdown_comparison(lines, checks):
     table(lines, "Fields not compared", ("Group", "Unavailable or incomparable fields"), sorted(grouped.items()))
     table(lines, "Policy and comparison limits", ("Check", "Status", "Evidence"), (
         (key, row["status"], row["data"] or row["reason"])
-        for key, row in checks.items() if key in {"protected_packages", "device_comparability", "package_ids"}
+        for key, row in checks.items() if key in {"protected_packages", "baseline_protected_packages", "device_comparability", "package_ids"}
     ))
 
 
@@ -515,6 +655,8 @@ def markdown(report):
         markdown_observations(lines, report)
         if "differences" in report:
             lines.extend(("", "# Baseline comparison"))
+            table(lines, "Baseline comparison status summary", ("Status", "Count"),
+                  report.get("comparison_summary", {}).items())
             markdown_comparison(lines, report["differences"])
     table(lines, "Evidence provenance", ("Field", "Value"), fields(report.get("provenance")).items())
     for key, title in (("limitations", "Limitations"), ("recommended_actions", "Recommended actions")):
@@ -523,79 +665,31 @@ def markdown(report):
     return "\n".join(lines) + "\n"
 
 
-def check_windows_acl(parent, create=False):
-    # Use SIDs to avoid locale-specific names. The destination must be an existing private directory.
-    script = """
-$ErrorActionPreference = 'Stop'
-$self = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-$allowed = @($self, 'S-1-5-18', 'S-1-5-32-544')
-if ($env:TV_AUDIT_MAKE_PRIVATE -eq '1') {
-    $null = New-Item -ItemType Directory -Path $env:TV_AUDIT_ACL_PATH -ErrorAction Stop
-    $newAcl = Get-Acl -LiteralPath $env:TV_AUDIT_ACL_PATH
-    $newAcl.SetAccessRuleProtection($true, $false)
-    foreach ($sid in $allowed) {
-        $id = [Security.Principal.SecurityIdentifier]::new($sid)
-        $rule = [Security.AccessControl.FileSystemAccessRule]::new(
-            $id, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')
-        $newAcl.AddAccessRule($rule)
-    }
-    Set-Acl -LiteralPath $env:TV_AUDIT_ACL_PATH -AclObject $newAcl
-}
-$p = Get-Item -LiteralPath $env:TV_AUDIT_ACL_PATH
-if (!$p.PSIsContainer) { exit 1 }
-$acl = Get-Acl -LiteralPath $p.FullName
-$owner = $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
-if ($owner -notin $allowed) { exit 1 }
-foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
-    if ($rule.AccessControlType -eq 'Allow' -and $rule.IdentityReference.Value -notin $allowed) { exit 1 }
-}
-exit 0
-"""
-    try:
-        check = subprocess.run(
-            ["pwsh.exe", "-NoProfile", "-NonInteractive", "-Command", script],
-            env={**os.environ, "TV_AUDIT_ACL_PATH": str(parent), "TV_AUDIT_MAKE_PRIVATE": str(int(create))},
-            capture_output=True, timeout=15, check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        raise ValueError("PowerShell 7 is required to verify the Windows report directory ACL") from None
-    if check.returncode:
-        raise ValueError("Report parent ACL must allow only this user, Windows SYSTEM and Administrators")
+def status_counts(checks):
+    return dict.fromkeys(STATUSES, 0) | dict(Counter(row["status"] for row in checks.values()))
 
 
 def publish(report, args, toolkit):
-    report["summary"] = dict.fromkeys(STATUSES, 0) | dict(
-        Counter(row["status"] for row in report["checks"].values())
-    )
+    report["summary"] = status_counts(report["checks"])
+    if "differences" in report:
+        report["comparison_summary"] = status_counts(report["differences"])
     output = markdown(report) if args.format == "markdown" else toolkit.encoded(report).decode()
     if args.stdout:
         print(output, end="")
         return
     ext = "md" if args.format == "markdown" else "json"
     if args.output:
-        if args.output.is_symlink() or args.output.exists():
-            raise FileExistsError(errno.EEXIST, "Report destination already exists")
-        path = args.output.parent.resolve(strict=True) / args.output.name
+        path = new_destination(args.output)
+        folder = path.parent
+        create = False
     else:
-        base = Path(os.environ.get("LOCALAPPDATA", Path.home())) if os.name == "nt" else Path.home()
-        folder = base / ".xiaomi-tv-audits"
-        if folder.resolve().is_relative_to(toolkit.ROOT):
-            raise ValueError("Report directory must be outside the repository")
-        if os.name == "nt" and not folder.exists():
-            check_windows_acl(folder, create=True)
-        else:
-            folder.mkdir(mode=0o700, exist_ok=True)
-        path = folder.resolve() / f"{report['kind']}-{uuid4().hex}.{ext}"
-    if path.is_relative_to(toolkit.ROOT):
-        raise ValueError("Report path must be outside the repository")
-    if os.name == "nt":
-        check_windows_acl(path.parent)
-    else:
-        parent_stat = path.parent.stat()
-        if parent_stat.st_uid != os.geteuid() or parent_stat.st_mode & 0o077:
-            raise ValueError("Report parent must be private (chmod 700)")
+        folder = private_home() / ".xiaomi-tv-audits"
+        create = not folder.exists()
+        path = folder / f"{report['kind']}-{uuid4().hex}.{ext}"
     try:
-        toolkit.durable_write(path, output.encode("utf-8"))
+        with private_directory(folder, create=create) as parent:
+            path = new_destination(parent / path.name)
+            toolkit.durable_write(path, output.encode("utf-8"))
     except OSError as error:
         if os.name == "nt" and getattr(error, "winerror", None) in (1, 50):
             raise ValueError("Report destination must support hard links, such as local NTFS") from None
@@ -668,8 +762,9 @@ def audit_command(adb, args, toolkit):
     before = read_report(args.baseline) if args.baseline else None
     report = collect(adb, args, toolkit)
     if before:
-        report["differences"] = compare(before, report)
+        report["differences"] = compare(before, report, live_policy=report["checks"]["protected_packages"])
         report["provenance"]["baseline_timestamp"] = before["captured_at"]
     publish(report, args, toolkit)
-    return int(any(row["status"] == "FAIL" for row in report["checks"].values())
+    return int(any(row["status"] == "FAIL" for section in ("checks", "differences")
+                   for row in report.get(section, {}).values())
                or "FAIL" in report["functional_acceptance"].values())

@@ -3,7 +3,7 @@
 import re
 
 import audit_performance
-from audit_report import FIRMWARE, SCHEMA, measurement_context, probe, result, version
+from audit_report import FIRMWARE, SCHEMA, evaluate_protected, measurement_context, probe, read_input_json, result, version
 
 
 def one(pattern, text, flags=0):
@@ -53,13 +53,7 @@ def inventory(adb, toolkit, spec, verified_policy):
                            "versions_known": sum(row["version_code"] is not None for row in items.values())},
         detail["reason"] or ("some states or versions unavailable" if partial else None),
     )
-    policy = set(spec["protected"])
-    exceptions = disabled & policy & {"com.duokan.factorytest"}
-    missing, unexpected = sorted(policy - installed), sorted((policy & disabled) - exceptions)
-    checks["protected_packages"] = result(
-        "FAIL" if missing or unexpected else "WARN" if exceptions else "PASS", "device protected policy",
-        {"missing": missing, "unexpected_disabled": unexpected, "historical_exceptions": sorted(exceptions)},
-    )
+    checks["protected_packages"] = evaluate_protected(items, True, set(spec["protected"]))
     if not verified_policy:
         checks["protected_packages"]["status"] = "UNKNOWN"
         checks["protected_packages"]["reason"] = "policy is unverified on this firmware or SDK"
@@ -135,8 +129,13 @@ def log_sample(shell, buffer):
     info = shell("logcat", "-b", "crash", "-g")
     if not info:
         return None
-    if not re.search(r"(?mi)^crash:\s+ring buffer is\s+[0-9]+(?:\.[0-9]+)?\s*(?:[KMGT]i?B|B)\b", info):
+    metadata = re.search(r"(?mi)^crash:\s+ring buffer is\s+[0-9]+(?:\.[0-9]+)?\s*(?:[KMGT]i?B|B)\b([^\n]*)", info)
+    if not metadata:
         raise ValueError("Unrecognized crash-buffer metadata")
+    counts = re.findall(r"(?i)([0-9]+(?:\.[0-9]+)?)\s*(?:[KMGT]i?B|B)\s+(consumed|readable)\b",
+                        metadata[1])
+    if not counts or any(float(value) != 0 for value, _ in counts):
+        raise ValueError("Empty crash output conflicts with buffer usage or cannot be verified")
     return {**log_counts([]), "sample_state": "empty_visible_sample"}
 
 
@@ -250,7 +249,7 @@ def collect(adb, args, toolkit):
     validate_options(args)
     acceptance = dict.fromkeys(FUNCTIONAL_TESTS, "NOT TESTED")
     if args.acceptance:
-        submitted = toolkit.load_json(args.acceptance)
+        submitted = read_input_json(args.acceptance, 16 * 1024)
         toolkit.require(isinstance(submitted, dict) and submitted.keys() <= acceptance.keys()
                         and all(value in ("PASS", "FAIL", "NOT TESTED") for value in submitted.values()),
                         "Invalid manual acceptance file")

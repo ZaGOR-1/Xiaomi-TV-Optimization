@@ -5,6 +5,7 @@ import io
 import json
 import re
 import socket
+import os
 import struct
 import subprocess
 import sys
@@ -18,6 +19,7 @@ import audit_device as device  # noqa: E402
 import audit_network as net  # noqa: E402
 import audit_performance as perf  # noqa: E402
 import audit_report as report  # noqa: E402
+import private_output as storage  # noqa: E402
 import tv_toolkit as tv  # noqa: E402
 
 
@@ -100,6 +102,9 @@ class PerformanceTests(unittest.TestCase):
         for args, status, reason in (
             (["", ""], "UNAVAILABLE", "metric missing"),
             (["", "unknown buffer description"], "UNKNOWN", "unrecognized or inconsistent data"),
+            (["", "crash: ring buffer is 256 KiB (40 KiB readable)"],
+             "UNKNOWN", "unrecognized or inconsistent data"),
+            (["", "crash: ring buffer is 256 KiB"], "UNKNOWN", "unrecognized or inconsistent data"),
             (["--------- beginning of system"], "UNKNOWN", "unrecognized or inconsistent data"),
             (["device-private garbage"], "UNKNOWN", "unrecognized or inconsistent data"),
             ([report.CommandError("permission denied")], "UNAVAILABLE", "permission denied"),
@@ -203,6 +208,19 @@ class NetworkTests(unittest.TestCase):
             net.validate_options(args)
 
 
+def complete_inventory(items):
+    enabled = sum(row["effective"] == "enabled" for row in items.values())
+    return {"counts": {"installed": len(items), "enabled": enabled, "disabled": len(items) - enabled},
+            "items": items}
+
+
+def private_fixture(root):
+    folder = Path(root) / "private"
+    with storage.private_directory(folder, create=True):
+        pass
+    return folder
+
+
 class TransportAndReportTests(unittest.TestCase):
     def test_adb_arguments_and_status_mapping(self):
         adb = tv.Adb("synthetic:5555", 12)
@@ -268,21 +286,21 @@ class TransportAndReportTests(unittest.TestCase):
         old = {"com.example.app": {"version_code": 1, "override": 0, "effective": "enabled"}}
         new = {"com.example.app": {"version_code": 2, "override": 0, "effective": "enabled"},
                "com.example.new": {"version_code": 1, "override": 0, "effective": "enabled"}}
-        diffs = report.compare(audit({"items": old}), audit({"items": new}, "EXAMPLE.2"))
-        self.assertEqual(diffs["new_packages"]["data"], ["com.example.new"])
-        self.assertEqual(diffs["com.example.app/version_code"]["status"], "PASS")
+        diffs = report.compare(audit(complete_inventory(old)), audit(complete_inventory(new), "EXAMPLE.2"))
+        self.assertEqual(diffs["new_packages"]["data"], ["package-2"])
+        self.assertEqual(diffs["package-1/version_code"]["status"], "PASS")
         self.assertEqual(diffs["firmware"]["status"], "WARN")
-        partial = report.compare(audit({"known_items": old}), audit({"items": new}))
+        partial = report.compare(audit({"known_items": old}), audit(complete_inventory(new)))
         self.assertEqual(partial["package_ids"]["status"], "UNKNOWN")
         self.assertNotIn("new_packages", partial)
-        before, after = audit({"items": old}), audit({"items": new})
+        before, after = audit(complete_inventory(old)), audit(complete_inventory(new))
         before["checks"]["identity"]["data"]["model"] = "different"
         after["checks"]["protected_packages"] = report.result("FAIL", "private host", {
             "unexpected_disabled": ["com.android.vending", "sensitive.invalid"],
         }, "Bearer synthetic-secret")
         diffs = report.compare(before, after)
         self.assertEqual(diffs["device_comparability"]["status"], "FAIL")
-        self.assertEqual(diffs["protected_packages"]["status"], "FAIL")
+        self.assertNotEqual(diffs["protected_packages"]["status"], "PASS")
         self.assertNotIn("synthetic-secret", str(diffs))
         self.assertNotIn("sensitive.invalid", str(diffs))
 
@@ -292,15 +310,12 @@ class TransportAndReportTests(unittest.TestCase):
                 "identity": report.result("PASS", "fixture", {**report.SCOPE, "firmware": "TEST.2", "sdk": "30"}),
                 "home": report.result("PASS", "fixture", report.STOCK_HOME),
                 "animations": report.result("PASS", "fixture", {report.ANIMATION_KEYS[0]: "0.5"}),
-                "packages": report.result("PASS", "fixture", {"counts": {"installed": 4}, "items": {
+                "packages": report.result("PASS", "fixture", complete_inventory({
                     "com.example.stable": {"effective": "enabled", "override": 0, "version_code": 1},
                     "com.example.updated": {"effective": "enabled", "override": 0, "version_code": version},
                     "com.example.partial": {"effective": "disabled", "override": 3},
                     extra: {"effective": "enabled", "override": 1, "version_code": 1},
-                }}),
-                "protected_packages": report.result("WARN", "fixture", {
-                    "historical_exceptions": ["com.duokan.factorytest"],
-                }),
+                })),
             }
             return {"checks": checks}
 
@@ -315,14 +330,14 @@ class TransportAndReportTests(unittest.TestCase):
         self.assertEqual(changes["firmware"]["outcome"], "unchanged")
         self.assertEqual(changes[report.ANIMATION_KEYS[0]]["outcome"], "unchanged")
         self.assertEqual(changes[report.ANIMATION_KEYS[1]]["outcome"], "not_compared")
-        self.assertEqual(changes["protected_packages"]["data"]["historical_exceptions"], ["com.duokan.factorytest"])
-        self.assertIn("com.example.partial/version_code", changes)
+        self.assertEqual(changes["protected_packages"]["status"], "UNKNOWN")
+        self.assertIn("package-2/version_code", changes)
         text = report.markdown({"kind": "baseline-comparison", "checks": changes,
                                 "captured_at": tv.utc(), "toolkit_version": report.version, "summary": {}})
         self.assertIn("Configuration consistency", text)
         self.assertIn("Package changes by field", text)
         self.assertIn("Fields not compared", text)
-        self.assertNotIn("com.example.partial/version_code", text)
+        self.assertNotIn("package-2/version_code", text)
 
     def test_different_sampling_conditions_are_limited_and_deltas_remain_observations(self):
         def capture(count, interval, busy, uptime, home_after=True):
@@ -354,6 +369,36 @@ class TransportAndReportTests(unittest.TestCase):
         del new["checks"]["uptime"]
         self.assertIn("uptime_seconds", report.compare_measurement_context(old, new)["data"]["missing_fields"])
 
+    def test_imported_hostname_is_never_published_as_package_id(self):
+        def capture(items):
+            return {"checks": {
+                "identity": report.result("PASS", "fixture", {**report.SCOPE, "firmware": "TEST.2", "sdk": "30"}),
+                "packages": report.result("PASS", "fixture", complete_inventory(items)),
+            }}
+
+        entry = {"effective": "enabled", "override": 0, "version_code": 1}
+        old = {"com.example.app": entry}
+        changes = report.compare(capture(old), capture({**old, "private.example.test": entry}))
+        self.assertNotIn("private.example.test", json.dumps(changes))
+        self.assertEqual(changes["package_comparison"]["data"]["added"], 1)
+
+    def test_forged_protected_pass_cannot_mask_missing_package(self):
+        spec = tv.device_spec()
+        snapshot = {"checks": {
+            "identity": report.result("PASS", "fixture", {key: spec[key] for key in tv.PROPERTIES}),
+            "protected_packages": report.result("PASS", "fixture", {"missing": ["com.android.vending"]}),
+        }}
+        self.assertEqual(report.compare(snapshot, snapshot)["protected_packages"]["status"], "FAIL")
+
+    def test_snapshot_rejects_git_destination_before_writing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".git").mkdir()
+            target = root / "snapshot"
+            with self.assertRaises((ValueError, OSError)):
+                tv.write_snapshot(target, {})
+            self.assertFalse(target.exists())
+
     def test_imported_values_are_not_republished_as_arbitrary_text(self):
         def audit(home):
             return {"checks": {
@@ -382,16 +427,16 @@ class TransportAndReportTests(unittest.TestCase):
     def test_reports_roundtrip_markdown_and_exclusive_write(self):
         args = tv.parser().parse_args(["full-audit", "--serial", "synthetic", "--format", "json"])
         content = {"schema_version": 1, "kind": "tv-audit", "captured_at": tv.utc(),
-                   "toolkit_version": report.version, "checks": {"unknown": report.result("UNKNOWN", "fixture")}}
+                   "toolkit_version": report.version, "checks": {"unknown": report.result("UNKNOWN", "fixture"),
+                   "identity": report.result("PASS", "fixture", {**report.SCOPE, "firmware": "TEST.2", "sdk": "30"})}}
         with tempfile.TemporaryDirectory() as tmp:
-            folder = Path(tmp)
-            if tv.os.name == "nt":
-                folder = folder / "private"
-                report.check_windows_acl(folder, create=True)
+            folder = private_fixture(tmp)
             args.output = folder / "audit.json"
             with contextlib.redirect_stdout(io.StringIO()):
                 report.publish(content, args, tv)
-            self.assertEqual(report.read_report(args.output), content)
+            loaded = report.read_report(args.output)
+            self.assertEqual(loaded["captured_at"], content["captured_at"])
+            self.assertEqual(loaded["checks"]["identity"]["data"], content["checks"]["identity"]["data"])
             with self.assertRaises(FileExistsError):
                 report.publish(content, args, tv)
         self.assertIn("## Status summary", report.markdown(content))
@@ -401,8 +446,8 @@ class TransportAndReportTests(unittest.TestCase):
     def test_show_saved_path_is_opt_in_and_never_in_export(self):
         args = tv.parser().parse_args(["full-audit", "--serial", "synthetic", "--format", "markdown"])
         content = {"kind": "tv-audit", "captured_at": tv.utc(), "toolkit_version": report.version, "checks": {}}
-        with tempfile.TemporaryDirectory() as tmp, patch.object(report, "check_windows_acl"):
-            folder = Path(tmp).resolve()
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = private_fixture(tmp).resolve()
             for opt_in in (False, True):
                 args.output = folder / f"test-{opt_in}.md"
                 args.show_saved_path = opt_in
@@ -416,7 +461,7 @@ class TransportAndReportTests(unittest.TestCase):
 
     def test_dangling_output_link_is_rejected_before_publication(self):
         args = tv.parser().parse_args(["full-audit", "--serial", "synthetic", "--output", "audit.json"])
-        with patch.object(Path, "is_symlink", return_value=True), patch.object(tv, "durable_write") as save:
+        with patch.object(Path, "lstat"), patch.object(tv, "durable_write") as save:
             with self.assertRaises(FileExistsError):
                 report.publish({"checks": {}}, args, tv)
         save.assert_not_called()
@@ -463,6 +508,250 @@ class TransportAndReportTests(unittest.TestCase):
         self.assertNotIn("synthetic", stdout.getvalue())
         self.assertFalse(any(re.search(r"\b(?:put|disable-user|reboot)\b", " ".join(call.args))
                              for call in adb.shell.call_args_list))
+
+
+class ImportedEvidenceTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.folder = Path(tmp.name)
+        self.spec = tv.device_spec()
+        self.entry = {"effective": "enabled", "override": 0, "version_code": 1}
+
+    def capture(self, items):
+        return {
+            "schema_version": 1, "kind": "tv-audit", "toolkit_version": report.version, "captured_at": tv.utc(),
+            "checks": {
+                "identity": report.result("PASS", "fixture", {key: self.spec[key] for key in tv.PROPERTIES}),
+                "packages": report.result("PASS", "fixture", complete_inventory(items)),
+            },
+            "functional_acceptance": {}, "provenance": {},
+        }
+
+    def file(self, filename, value):
+        path = self.folder / filename
+        path.write_text(json.dumps(value), encoding="utf-8")
+        return path
+
+    def compare_args(self, before, after, format):
+        return tv.parser().parse_args(["compare-baseline", str(before), str(after), "--format", format, "--stdout"])
+
+    def test_both_commands_omit_imported_names_and_untrusted_metadata_in_both_formats(self):
+        secrets = ("private.example.test", "nas.home.arpa", "192.0.2.44", "2001:db8::44",
+                   "fixture-token", "forged-device-capture", "untrusted-nested-data")
+        items = dict.fromkeys(self.spec["protected"], self.entry)
+        imported = self.capture({
+            **items, secrets[0]: {**self.entry, "ignored": {secrets[2]: secrets[6]}}, secrets[1]: self.entry,
+        })
+        imported.update(provenance={"type": "captured", "source": secrets[5]},
+                        differences={"new_packages": [*secrets]}, summary={"PASS": 1, secrets[2]: 4})
+        imported["checks"]["packages"].update(source=secrets[3], reason="Bearer " + secrets[4])
+        imported["checks"]["home"] = report.result("PASS", secrets[5], secrets[1])
+        before = self.file("before.json", imported)
+        clean = self.capture(items)
+        after = self.file("after.json", clean)
+        for format in ("json", "markdown"):
+            commands = (
+                (report.comparison_command, (self.compare_args(before, after, format), tv)),
+                (report.comparison_command, (self.compare_args(after, before, format), tv)),
+                (report.audit_command, (None, tv.parser().parse_args([
+                    "full-audit", "--serial", "synthetic", "--baseline", str(before), "--format", format, "--stdout",
+                ]), tv)),
+            )
+            for command, args in commands:
+                output = io.StringIO()
+                live = self.capture(items)
+                live["checks"]["protected_packages"] = report.result("PASS", "live fixture")
+                with patch.object(device, "collect", return_value=live), contextlib.redirect_stdout(output):
+                    self.assertEqual(command(*args), 0)
+                for value in secrets:
+                    self.assertNotIn(value, output.getvalue())
+                self.assertIn("package-1", output.getvalue())
+        self.assertEqual(report.compare(imported, clean)["package_comparison"]["data"]["removed"], 2)
+
+    def test_rejects_malformed_or_contradictory_inventory_and_duplicate_keys(self):
+        for key in ("192.0.2.44", "2001:db8::44", "com.example.x/override", "example.invalid\nextra"):
+            source = self.file("invalid.json", self.capture({key: self.entry}))
+            with self.assertRaisesRegex(ValueError, "Malformed package inventory"):
+                report.read_report(source)
+        for counts in ({"installed": True, "enabled": 1, "disabled": 0},
+                       {"installed": 2, "enabled": 2, "disabled": 0},
+                       {"installed": 1, "enabled": 0, "disabled": 1}):
+            snapshot = self.capture({"com.example.app": self.entry})
+            snapshot["checks"]["packages"]["data"]["counts"] = counts
+            with self.assertRaises(ValueError):
+                report.read_report(self.file("invalid.json", snapshot))
+        snapshot = self.capture({"com.example.app": {**self.entry, "override": 3}})
+        with self.assertRaisesRegex(ValueError, "Invalid package state"):
+            report.read_report(self.file("invalid.json", snapshot))
+        snapshot = self.capture({"com.example.app": self.entry})
+        self.file("duplicate.json", snapshot).write_text(
+            json.dumps(snapshot).replace('"schema_version": 1', '"schema_version": 1, "schema_version": 1'),
+            encoding="utf-8",
+        )
+        with self.assertRaises(ValueError):
+            report.read_report(self.folder / "duplicate.json")
+
+    def test_policy_is_recomputed_and_propagates_failure_despite_summary(self):
+        protected = dict.fromkeys(self.spec["protected"], self.entry)
+        cases = [
+            (protected, {}, "PASS"),
+            ({k: v for k, v in protected.items() if k != "com.android.vending"}, {}, "FAIL"),
+            ({**protected, "com.android.vending": {**self.entry, "effective": "disabled", "override": 3}}, {}, "FAIL"),
+            ({**protected, "com.duokan.factorytest": {**self.entry, "effective": "disabled", "override": 3}},
+             {"historical_exceptions": ["com.duokan.factorytest"]}, "WARN"),
+            (protected, {"missing": ["com.android.vending"]}, "FAIL"),
+        ]
+        before = self.file("before.json", self.capture(protected))
+        for items, claim, expected in cases:
+            after = self.capture(items)
+            if expected != "WARN":
+                after["checks"]["protected_packages"] = report.result("PASS", "fixture", claim)
+            after["summary"] = {"PASS": 999, "FAIL": 0}
+            with contextlib.redirect_stdout(io.StringIO()) as stdout:
+                self.assertEqual(report.comparison_command(
+                    self.compare_args(before, self.file("after.json", after), "json"), tv), int(expected == "FAIL"))
+            saved = json.loads(stdout.getvalue())
+            self.assertEqual(saved["checks"]["protected_packages"]["status"], expected)
+            self.assertEqual(saved["summary"]["FAIL"] != 0, expected == "FAIL")
+
+    def test_other_firmware_does_not_hide_contradictory_claims(self):
+        snapshot = self.capture(dict.fromkeys(self.spec["protected"], self.entry))
+        before = self.file("before.json", snapshot)
+        snapshot["checks"]["identity"]["data"]["firmware"] = "TEST1.1"
+        snapshot["checks"]["protected_packages"] = report.result(
+            "PASS", "fixture", {"missing": ["com.android.vending"]})
+        self.assertEqual(report.imported_policy(snapshot)["status"], "FAIL")
+        after = self.file("after.json", snapshot)
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(report.comparison_command(self.compare_args(before, after, "json"), tv), 1)
+        self.assertEqual(json.loads(out.getvalue())["summary"]["FAIL"], 1)
+        snapshot["checks"]["protected_packages"] = report.result(
+            "WARN", "fixture", {"historical_exceptions": ["com.duokan.factorytest"]})
+        self.assertEqual(report.imported_policy(snapshot)["status"], "FAIL")
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(report.comparison_command(self.compare_args(
+                self.file("contradiction.json", snapshot), before, "json"), tv), 1)
+        self.assertEqual(json.loads(out.getvalue())["checks"]["baseline_protected_packages"]["status"], "FAIL")
+
+    def test_partial_policy_is_unknown_and_cannot_override_live_policy(self):
+        data = self.capture({"com.duokan.factorytest": {**self.entry, "effective": "disabled", "override": 3}})
+        packages = data["checks"]["packages"]["data"]
+        packages["known_items"] = packages.pop("items")
+        data["checks"]["protected_packages"] = report.result("PASS", "fixture", {})
+        self.assertEqual(report.imported_policy(data)["status"], "UNKNOWN")
+        self.assertEqual(report.imported_policy(data)["data"]["historical_exceptions"], ["com.duokan.factorytest"])
+        args = tv.parser().parse_args(["full-audit", "--serial", "synthetic", "--stdout",
+                                      "--baseline", str(self.file("partial.json", data))])
+        for status in ("FAIL", "PASS"):
+            live = self.capture(dict.fromkeys(self.spec["protected"], self.entry))
+            live["checks"]["protected_packages"] = report.result(status, "live fixture",
+                {"missing": ["com.android.vending"] if status == "FAIL" else []})
+            with patch.object(device, "collect", return_value=live), contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(report.audit_command(None, args, tv), int(status == "FAIL"))
+            saved = json.loads(out.getvalue())
+            self.assertEqual(saved["differences"]["protected_packages"]["status"], status)
+
+    def test_faulty_baseline_is_reported_without_overriding_fresh_live_policy(self):
+        baseline = self.capture(dict.fromkeys(self.spec["protected"], self.entry))
+        baseline["checks"]["protected_packages"] = report.result(
+            "PASS", "forged", {"missing": ["com.android.vending"]})
+        args = tv.parser().parse_args(["full-audit", "--serial", "synthetic", "--stdout",
+                                      "--baseline", str(self.file("contradiction.json", baseline))])
+        live = self.capture(dict.fromkeys(self.spec["protected"], self.entry))
+        live["checks"]["protected_packages"] = report.result("PASS", "live fixture")
+        with patch.object(device, "collect", return_value=live), contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(report.audit_command(None, args, tv), 1)
+        saved = json.loads(out.getvalue())
+        self.assertEqual(saved["checks"]["protected_packages"]["status"], "PASS")
+        self.assertEqual(saved["differences"]["protected_packages"]["status"], "PASS")
+        self.assertEqual(saved["differences"]["baseline_protected_packages"]["status"], "FAIL")
+        self.assertEqual(saved["summary"]["FAIL"], 0)
+        self.assertEqual(saved["comparison_summary"]["FAIL"], 1)
+
+    def test_manual_acceptance_rejects_duplicate_keys_and_unexpected_values_before_adb(self):
+        for invalid in ('{"home":"PASS","home":"FAIL"}', '{"home":{"status":"PASS"}}', '{"hostname":"PASS"}'):
+            acceptance = self.folder / "manual.json"
+            acceptance.write_text(invalid, encoding="utf-8")
+            args = tv.parser().parse_args(["full-audit", "--serial", "synthetic", "--acceptance", str(acceptance)])
+            adb = MagicMock()
+            with self.assertRaises(ValueError):
+                device.collect(adb, args, tv)
+            adb.pin_transport.assert_not_called()
+
+
+class PrivateOutputTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.folder = Path(tmp.name)
+
+    def test_default_report_and_explicit_snapshot_share_private_storage(self):
+        args = tv.parser().parse_args(["full-audit", "--serial", "synthetic"])
+        with patch.object(report, "private_home", return_value=self.folder), contextlib.redirect_stdout(io.StringIO()):
+            report.publish({"kind": "tv-audit", "checks": {}}, args, tv)
+        private = self.folder / ".xiaomi-tv-audits"
+        exports = list(private.glob("tv-audit-*.json"))
+        self.assertEqual(len(exports), 1)
+        snapshot = private / "snapshot"
+        self.assertEqual(tv.write_snapshot(snapshot, {"fixture": 1}), tv.verify_snapshot(snapshot)[0])
+        with self.assertRaises(FileExistsError):
+            tv.write_snapshot(snapshot, {"fixture": 2})
+        self.assertEqual(tv.verify_snapshot(snapshot)[1], {"fixture": 1})
+        args.output = exports[0]
+        with self.assertRaises(FileExistsError):
+            report.publish({"checks": {}}, args, tv)
+
+    def test_git_worktree_marker_and_ancestral_link_are_rejected(self):
+        worktree = self.folder / "worktree"
+        worktree.mkdir()
+        (worktree / ".git").write_text("gitdir: synthetic", encoding="utf-8")
+        nested = worktree / "nested"
+        nested.mkdir()
+        args = tv.parser().parse_args(["full-audit", "--serial", "synthetic", "--output", str(nested / "audit.json")])
+        with self.assertRaisesRegex(ValueError, "Git working trees"):
+            report.publish({"checks": {}}, args, tv)
+        self.assertFalse(args.output.exists())
+        dest = private_fixture(self.folder)
+        link = self.folder / "link"
+        if os.name == "nt":
+            creation = subprocess.run(["pwsh.exe", "-NoProfile", "-NonInteractive", "-Command",
+                                       'New-Item -ItemType Junction -Path $env:TV_TEST_LINK -Target $env:TV_TEST_TARGET'
+                                       ' -ErrorAction Stop | Out-Null'],
+                                      env={**os.environ, "TV_TEST_LINK": str(link), "TV_TEST_TARGET": str(dest)},
+                                      capture_output=True, timeout=15, check=True)
+            self.assertEqual(creation.returncode, 0)
+        else:
+            link.symlink_to(dest, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "symlinks, junctions"):
+            tv.write_snapshot(link / "snapshot", {})
+        self.assertFalse((dest / "snapshot").exists())
+
+    @unittest.skipUnless(os.name == "nt", "native Windows ACL")
+    def test_windows_denies_shared_inherited_acl_and_verification_failures(self):
+        shared = private_fixture(self.folder)
+        child = shared / "child"
+        child.mkdir()
+        script = """
+$ErrorActionPreference = 'Stop'
+$dir = [IO.DirectoryInfo]::new($env:TV_TEST_SHARED)
+$acl = [IO.FileSystemAclExtensions]::GetAccessControl($dir)
+$everyone = [Security.Principal.SecurityIdentifier]::new('S-1-1-0')
+$rule = [Security.AccessControl.FileSystemAccessRule]::new(
+    $everyone, 'ReadAndExecute', 'ContainerInherit,ObjectInherit', 'None', 'Allow')
+$acl.AddAccessRule($rule)
+[IO.FileSystemAclExtensions]::SetAccessControl($dir, $acl)
+"""
+        subprocess.run(["pwsh.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+                       env={**os.environ, "TV_TEST_SHARED": str(shared)}, capture_output=True, timeout=15, check=True)
+        for folder in (shared, child):
+            args = tv.parser().parse_args(["full-audit", "--serial", "synthetic", "--output", str(folder / "bad.json")])
+            with self.assertRaisesRegex(ValueError, "ACL"):
+                report.publish({"checks": {}}, args, tv)
+            self.assertFalse(args.output.exists())
+        with patch.object(storage.subprocess, "run", side_effect=FileNotFoundError("fixture")):
+            with self.assertRaisesRegex(ValueError, "PowerShell"):
+                storage.check_windows_acl(shared)
 
 
 if __name__ == "__main__":

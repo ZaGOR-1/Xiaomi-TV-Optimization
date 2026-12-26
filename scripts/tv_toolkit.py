@@ -16,6 +16,8 @@ from audit_report import (
     CommandError, add_commands, audit_command, command_reason, comparison_command, sanitize_diagnostic, version,
 )
 
+from private_output import check_windows_acl, new_destination, private_directory
+
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+")
 SERIAL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:\[\]%-]{0,127}")
@@ -271,6 +273,8 @@ def durable_write(path, data):
     fd, temporary = tempfile.mkstemp(dir=path.parent)
     try:
         with os.fdopen(fd, "wb") as handle:
+            if os.name == "nt":
+                check_windows_acl(Path(temporary), directory=False)
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
@@ -289,14 +293,15 @@ def sync_dir(path):
 
 
 def write_snapshot(path, baseline):
-    path.mkdir(mode=0o700)
-    payload = encoded(baseline)
-    durable_write(path / "baseline.json", payload)
-    digest = hashlib.sha256(payload).hexdigest()
-    durable_write(path / "SHA256SUMS", (digest + "  baseline.json\n").encode())
-    if os.name != "nt":
-        sync_dir(path)
-        sync_dir(path.parent)
+    path = new_destination(path)
+    with private_directory(path, create=True):
+        payload = encoded(baseline)
+        durable_write(path / "baseline.json", payload)
+        digest = hashlib.sha256(payload).hexdigest()
+        durable_write(path / "SHA256SUMS", (digest + "  baseline.json\n").encode())
+        if os.name != "nt":
+            sync_dir(path)
+            sync_dir(path.parent)
     return digest
 
 
@@ -544,7 +549,12 @@ def main():
                 with (lock_dir / "write.lock").open("ab") as lock:
                     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     adb.pin_transport()
-                    operation(adb, args)
+                    if args.command == "rollback":
+                        with private_directory(args.journal) as journal:
+                            args.journal = journal
+                            operation(adb, args)
+                    else:
+                        operation(adb, args)
             else:
                 operation(adb, args)
         else:
