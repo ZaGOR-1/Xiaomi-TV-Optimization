@@ -1,0 +1,320 @@
+"""Synthetic diagnostics, transport, publication and DNS regressions."""
+
+import contextlib
+import io
+import json
+import re
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import audit_device as device  # noqa: E402
+import audit_network as net  # noqa: E402
+import audit_performance as perf  # noqa: E402
+import audit_report as report  # noqa: E402
+import tv_toolkit as tv  # noqa: E402
+
+
+class PerformanceTests(unittest.TestCase):
+    def test_cpu(self):
+        start = perf.cpu_counters("cpu 8 9 10 11 12 13 14 15 16 17")
+        end = tuple(x + d for x, d in zip(start, [20, 0, 0, 70, 10, 0, 0, 0]))
+        self.assertEqual(perf.cpu_delta(start, end), {"busy_pct": 20, "iowait_pct": 10})
+        for first, second in [(start, start), (end, start), (start[:6], end[:6])]:
+            with self.assertRaises(ValueError):
+                perf.cpu_delta(first, second)
+        with self.assertRaises(ValueError):
+            perf.cpu_counters("cpu0 1 2 3 4 5 6 7 8")
+
+    def test_cpu_summary(self):
+        shell = MagicMock(side_effect=[
+            "cpu 0 0 0 0 0 0 0 0", "cpu 10 0 0 80 10 0 0 0",
+            "cpu 10 0 0 80 10 0 0 0", "cpu 30 0 0 150 20 0 0 0",
+        ])
+        with patch.object(perf.time, "sleep"):
+            data = perf.sample_cpu(shell, 2, 1)
+        self.assertEqual(data["busy_pct"], {"mean": 15, "median": 15, "min": 10, "max": 20})
+
+    def test_memory_pss_and_zram(self):
+        self.assertEqual(perf.memory("MemTotal: 100 kB\nMemAvailable: 40 kB\nSwapTotal: 10 kB\n"
+                                     "SwapFree: 8 kB\nMemFree: 1 kB")["available_kib"], 40)
+        self.assertIsNone(perf.pss("Permission Denial"))
+        self.assertEqual(perf.pss(" TOTAL PSS: 105 TOTAL RSS: 20"), [105])
+        self.assertEqual(perf.zram("1000\n500 100 250 0 0")["logical_to_physical_ratio"], 2)
+        self.assertIsNone(perf.zram("1000\n0 0 0")["compression_ratio"])
+        self.assertEqual(perf.zram_algorithm("lz4 [mzc_hybrid]"), "mzc_hybrid")
+
+    def test_optional_memory_pressure_and_swap_are_typed(self):
+        self.assertIsNone(perf.pressure("Permission denied"))
+        self.assertEqual(perf.pressure("some avg10=0.00 avg60=0.10 avg300=0.20 total=17")["some"]["total_us"], 17)
+        value = perf.swap_devices("Filename Type Size Used Priority\n/dev/block/zram0 partition 4096 1024 -2")
+        self.assertEqual(value, {"devices": 1, "total_kib": 4096, "used_kib": 1024})
+        self.assertNotIn("zram0", str(value))
+
+    def test_tasks_and_thermal(self):
+        text = "PID TID VSZ STAT ARGS\n 1 5 0 D [vendor]\n 2 2 100 D app process\n 3 3 0 D unknown\n"
+        self.assertEqual(perf.tasks(text), {"total": 3, "d_state": 3, "d_userspace": 1,
+                                           "d_kernel_like": 1, "d_unclassified": 1})
+        self.assertIsNone(perf.thermal("Thermal service unavailable"))
+        self.assertEqual(perf.thermal("Thermal Status: 0\nTemperature{mValue=50.0, mType=0, mName=cpu}"),
+                         {"status": 0, "cpu_max_c": 50.0})
+        with self.assertRaises(ValueError):
+            perf.tasks("PID TID VSZ STAT ARGS")
+        with self.assertRaises((ValueError, IndexError)):
+            perf.tasks("PID TID VSZ STAT ARGS\n 1")
+
+    def test_jobs_alarms_logs(self):
+        self.assertEqual(device.job_count("Registered 94 jobs:\n"), 94)
+        self.assertEqual(device.alarm_batches("Pending alarm batches: 19"), 19)
+        self.assertIsNone(device.alarm_batches("No recognized section"))
+        self.assertEqual(device.logs("--------- beginning of crash")["sample_lines"], 0)
+        prefix = "12-26 09:00:00.123  1234  5678 E x: "
+        counts = device.logs("\n".join(prefix + line for line in
+                                       ("sensitive body LDM INFO", "MDrv_LD_GetDataAddr", "WARNING Call trace")))
+        self.assertEqual(counts["warning_trace_oops_lines"], 1)
+        self.assertNotIn("sensitive body", json.dumps(counts))
+
+
+class NetworkTests(unittest.TestCase):
+    ID = 3000
+    DOMAIN = "test.invalid"
+    QUESTION = b"\x04test\x07invalid\x00"
+
+    def response(self, flags=0x8180, qtype=1, answer=b"", txid=ID):
+        return (struct.pack("!6H", txid, flags, 1, bool(answer), 0, 0)
+                + self.QUESTION + struct.pack("!HH", qtype, 1) + answer)
+
+    def test_result_codes(self):
+        for code, expected in [(0, "NOERROR_NO_ADDRESS"), (2, "SERVFAIL"), (3, "NXDOMAIN"),
+                               (5, "REFUSED")]:
+            self.assertEqual(net.classify(self.response(flags=0x8180 | code), self.ID, self.DOMAIN, "A"),
+                             expected)
+        self.assertEqual(net.classify(self.response(flags=0x8380), self.ID, self.DOMAIN, "A"), "TRUNCATED")
+
+    def test_address_validation(self):
+        for kind, record, payload in [(1, "A", b"\xc0\x00\x02\x01"), (28, "AAAA", bytes(16))]:
+            rr = b"\xc0\x0c" + struct.pack("!HHIH", kind, 1, 60, len(payload)) + payload
+            packet = self.response(qtype=kind, answer=rr)
+            self.assertEqual(net.classify(packet, self.ID, self.DOMAIN, record), "ADDRESS")
+            with self.assertRaises(ValueError):
+                net.classify(packet[:-1], self.ID, self.DOMAIN, record)
+            with self.assertRaises(ValueError):
+                net.classify(packet, self.ID + 1, self.DOMAIN, record)
+            other_owner = self.response(qtype=kind, answer=b"\x03bad\x00" + rr[2:])
+            self.assertEqual(net.classify(other_owner, self.ID, self.DOMAIN, record), "NOERROR_NO_ADDRESS")
+
+    def test_udp_timeout_and_tcp_framing(self):
+        with patch.object(net.socket, "socket") as factory, patch.object(net.secrets, "randbelow", return_value=3000):
+            sock = factory.return_value.__enter__.return_value
+            sock.recv.side_effect = socket.timeout
+            self.assertEqual(net.query("192.0.2.1", 53, self.DOMAIN, "A", "UDP", 10), "TIMEOUT")
+            factory.assert_called_once_with(socket.AF_INET, socket.SOCK_DGRAM)
+            reply = self.response(flags=0x8183, qtype=28)
+            sock.recv.side_effect = [struct.pack("!H", len(reply)), reply[:3], reply[3:]]
+            self.assertEqual(net.query("2001:db8::1", 5353, self.DOMAIN, "AAAA", "TCP", 10), "NXDOMAIN")
+            packet = sock.sendall.call_args.args[0]
+            self.assertEqual(struct.unpack("!H", packet[:2])[0], len(packet) - 2)
+            self.assertEqual(sock.connect.call_args.args[0], ("2001:db8::1", 5353))
+
+    def test_openwrt_parsers_and_safe_ssh(self):
+        values = '{"dnsmasq":{"instances":{"one":{"running":true}}}}'
+        self.assertEqual(net.router_service(values, "dnsmasq"), {"running": 1, "instances": 1})
+        self.assertTrue(net.dnsmasq_rule("address=/example.invalid/#", "sub.example.invalid"))
+        self.assertFalse(net.dnsmasq_rule("address=/example.invalid/192.0.2.1", "example.invalid"))
+        self.assertEqual(net.router_dnsmasq_config(
+            "dhcp.@dnsmasq[0]=dnsmasq\ndhcp.@dnsmasq[0].allservers='1'"), [
+                {"allservers": True, "noresolv": None},
+            ])
+        rules = 'table inet fw4 {\nip saddr 192.0.2.4 udp dport 53 redirect to :53\n}'
+        data = net.interception(rules)
+        self.assertTrue(data["rule_hints"]["udp"])
+        self.assertFalse(data["empirically_verified"])
+        self.assertNotIn("192.0.2.4", str(data))
+        with patch.object(net.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, values, "")) as run:
+            self.assertEqual(net.openwrt_ssh("router-alias", 10, "ubus", "call", "system", "board"), values)
+            self.assertEqual(run.call_args.args[0][-3:], ["--", "router-alias", "ubus call system board"])
+            self.assertNotIn("shell", run.call_args.kwargs)
+
+    def test_nxdomain_without_list_evidence_is_unknown_and_domains_are_omitted(self):
+        args = tv.parser().parse_args(["full-audit", "--serial", "synthetic", "--resolver", "192.0.2.1",
+                                       "--block-domain", self.DOMAIN, "--upstream", "192.0.2.2"])
+        net.validate_options(args)
+        with patch.object(net, "query", side_effect=["NXDOMAIN", "ADDRESS"] * 4):
+            checks = net.collect_network(None, args)
+        self.assertEqual(len(checks), 4)
+        self.assertTrue(all(row["status"] == "UNKNOWN" for row in checks.values()))
+        self.assertNotIn(self.DOMAIN, json.dumps(checks))
+        args.openwrt = "fixture"
+        with patch.object(net, "query", side_effect=["NXDOMAIN", "ADDRESS"] * 4), patch.object(
+            net, "openwrt", return_value={"router_rule_block_1": report.result("PASS", "list", True)},
+        ):
+            row = net.collect_network(None, args)["dns_block_1_A_udp"]
+        self.assertEqual(row["status"], "UNKNOWN")
+        self.assertTrue(row["data"]["consistent_with_list_filtering"])
+        self.assertFalse(row["data"]["resolver_list_link_verified"])
+        args.block_domain = ["example.invalid; reboot"]
+        with self.assertRaises(ValueError):
+            net.validate_options(args)
+
+
+class TransportAndReportTests(unittest.TestCase):
+    def test_adb_arguments_and_status_mapping(self):
+        adb = tv.Adb("synthetic:5555", 12)
+        with patch.object(tv.subprocess, "run", return_value=subprocess.CompletedProcess(
+            [], 0, "PID STAT\n1 S", "",
+        )) as run:
+            adb.shell("ps", "-o", "PID,STAT")
+            self.assertEqual(run.call_args.args[0], ["adb", "-s", "synthetic:5555", "shell", "ps", "-o", "PID,STAT"])
+            self.assertEqual(run.call_args.kwargs["timeout"], 12)
+        for output, reason in [("Permission Denial: private account", "permission denied"),
+                               ("Unknown command: ps", "unsupported command or missing source")]:
+            with patch.object(tv.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, output, "")):
+                check = report.probe("ps", lambda: adb.shell("ps"))
+                self.assertEqual((check["status"], check["reason"]), ("UNAVAILABLE", reason))
+        with patch.object(tv.subprocess, "run", side_effect=subprocess.TimeoutExpired("secret serial", 12)):
+            self.assertEqual(report.probe("ps", lambda: adb.shell("ps"))["reason"], "timeout")
+
+    def test_multiple_adb_devices_pin_only_explicit_serial(self):
+        adb = tv.Adb("selected")
+        with patch.object(adb, "run", side_effect=[
+            "List of devices attached\nother device transport_id:1\nselected device transport_id:2\n", "selected",
+        ]):
+            adb.pin_transport()
+        self.assertEqual(adb.transport, "2")
+        for rows in ("selected offline transport_id:2", "selected device transport_id:2\nselected device transport_id:3"):
+            with patch.object(adb, "run", return_value=rows), self.assertRaises(ValueError):
+                adb.pin_transport()
+
+    def test_non_linux_apply_rejected_before_adb(self):
+        for args in (["change", "balanced", "--package", "com.netflix.ninja"], ["rollback", "journal"]):
+            with patch.object(tv.sys, "platform", "win32"), patch.object(tv.sys, "argv", [
+                "tv_toolkit", *args, "--serial", "synthetic", "--apply",
+            ]), patch.object(tv.subprocess, "run") as run, contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(tv.main(), 1)
+            run.assert_not_called()
+
+    def test_package_inventory_and_exact_states(self):
+        adb = MagicMock()
+        adb.packages.side_effect = lambda flag=None: {
+            None: ["com.example.app"], "-e": ["com.example.app"], "-d": [], "-s": [], "-3": ["com.example.app"],
+        }[flag]
+        adb.shell.return_value = (
+            "Packages:\n  Package [com.example.app] (id):\n    versionCode=37 minSdk=28\n"
+            "    User 0: installed=true hidden=false enabled=0\nHidden system packages:\n"
+            "  Package [com.example.app] (old):\n    versionCode=12 minSdk=28\n"
+        )
+        checks = device.inventory(adb, tv, {"protected": []}, True)
+        data = checks["packages"]["data"]
+        self.assertEqual(data["items"]["com.example.app"],
+                         {"effective": "enabled", "override": 0, "version_code": 37})
+        adb.packages.side_effect = lambda flag=None: ["com.example.app"]
+        self.assertEqual(report.probe("inventory", lambda: device.inventory(
+            adb, tv, {"protected": []}, True))["status"], "UNKNOWN")
+
+    def test_compare_partial_and_complete(self):
+        def audit(items, fw="EXAMPLE.1"):
+            return {"checks": {"identity": report.result(
+                "PASS", "fixture", {**report.SCOPE,
+                                    "firmware": fw, "sdk": "30"}),
+                "packages": report.result("PASS", "fixture", items)}}
+        old = {"com.example.app": {"version_code": 1, "override": 0, "effective": "enabled"}}
+        new = {"com.example.app": {"version_code": 2, "override": 0, "effective": "enabled"},
+               "com.example.new": {"version_code": 1, "override": 0, "effective": "enabled"}}
+        diffs = report.compare(audit({"items": old}), audit({"items": new}, "EXAMPLE.2"))
+        self.assertEqual(diffs["new_packages"]["data"], ["com.example.new"])
+        self.assertEqual(diffs["com.example.app/version_code"]["status"], "PASS")
+        self.assertEqual(diffs["firmware"]["status"], "WARN")
+        partial = report.compare(audit({"known_items": old}), audit({"items": new}))
+        self.assertEqual(partial["package_ids"]["status"], "UNKNOWN")
+        self.assertNotIn("new_packages", partial)
+        before, after = audit({"items": old}), audit({"items": new})
+        before["checks"]["identity"]["data"]["model"] = "different"
+        after["checks"]["protected_packages"] = report.result("FAIL", "private host", {
+            "unexpected_disabled": ["com.android.vending", "sensitive.invalid"],
+        }, "Bearer synthetic-secret")
+        diffs = report.compare(before, after)
+        self.assertEqual(diffs["device_comparability"]["status"], "FAIL")
+        self.assertEqual(diffs["protected_packages"]["status"], "FAIL")
+        self.assertNotIn("synthetic-secret", str(diffs))
+        self.assertNotIn("sensitive.invalid", str(diffs))
+
+    def test_imported_values_are_not_republished_as_arbitrary_text(self):
+        def audit(home):
+            return {"checks": {
+                "identity": report.result("PASS", "fixture", {**report.SCOPE, "firmware": "TEST.2", "sdk": "30"}),
+                "home": report.result("PASS", "fixture", home),
+                "memory": report.result("PASS", "fixture", {"available_kib": 100, "raw": "Bearer hidden"}),
+            }}
+
+        checks = report.compare(audit("private-host.invalid"), audit(report.STOCK_HOME))
+        content = {"captured_at": tv.utc(), "toolkit_version": report.version, "checks": checks, "summary": {}}
+        for serialized in (json.dumps(content), report.markdown(content)):
+            self.assertNotIn("private-host.invalid", serialized)
+            self.assertNotIn("Bearer hidden", serialized)
+        self.assertEqual(checks["home"]["status"], "WARN")
+
+    def test_privacy_ipv6_bearer_and_other_fields(self):
+        source = ("Authorization: Bearer synthetic-test-value\n"
+                  "bearer synthetic-test-value\n192.0.2.3 [2001:db8::2]:443 ::ffff:192.0.2.9\n"
+                  "mac 02:00:00:00:00:ab\nssid=TestSSID\nabc@example.invalid\nhostname: internal.invalid")
+        safe = tv.sanitize_diagnostic(source)
+        for value in ("synthetic-test-value", "192.0.2.", "2001:db8", "02:00:00", "TestSSID",
+                      "abc@", "internal.invalid"):
+            self.assertNotIn(value, safe)
+        self.assertIn("[redacted IPv6]", safe)
+
+    def test_reports_roundtrip_markdown_and_exclusive_write(self):
+        args = tv.parser().parse_args(["full-audit", "--serial", "synthetic", "--format", "json"])
+        content = {"schema_version": 1, "kind": "tv-audit", "captured_at": tv.utc(),
+                   "toolkit_version": report.version, "checks": {"unknown": report.result("UNKNOWN", "fixture")}}
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            if tv.os.name == "nt":
+                folder = folder / "private"
+                report.check_windows_acl(folder, create=True)
+            args.output = folder / "audit.json"
+            with contextlib.redirect_stdout(io.StringIO()):
+                report.publish(content, args, tv)
+            self.assertEqual(report.read_report(args.output), content)
+            with self.assertRaises(FileExistsError):
+                report.publish(content, args, tv)
+        self.assertIn("## Status summary", report.markdown(content))
+        self.assertIn("    {", report.markdown(content))
+        self.assertEqual(content["summary"]["UNKNOWN"], 1)
+
+    def test_report_cannot_write_in_checkout(self):
+        args = tv.parser().parse_args(["full-audit", "--serial", "synthetic", "--output", "audit.json"])
+        with patch.object(tv, "durable_write") as save, self.assertRaisesRegex(ValueError, "outside"):
+            report.publish({"checks": {}}, args, tv)
+        save.assert_not_called()
+
+    def test_full_audit_end_to_end_with_mocked_adb(self):
+        args = tv.parser().parse_args(["full-audit", "--serial", "synthetic", "--stdout",
+                                       "--samples", "1", "--interval", "0.25"])
+        adb = MagicMock()
+        adb.run.return_value = "device"
+        spec = tv.device_spec()
+        adb.identity.return_value = {key: spec[key] for key in tv.PROPERTIES}
+        adb.animation.return_value = "0.5"
+        adb.shell.side_effect = report.CommandError("permission denied")
+        adb.packages.side_effect = report.CommandError("permission denied")
+        with contextlib.redirect_stdout(io.StringIO()) as stdout:
+            self.assertEqual(report.audit_command(adb, args, tv), 0)
+        data = json.loads(stdout.getvalue())
+        self.assertEqual(data["checks"]["log_crash"]["status"], "UNAVAILABLE")
+        self.assertIsNone(data["checks"]["log_crash"]["data"])
+        self.assertEqual(data["checks"]["owner_profile"]["status"], "UNKNOWN")
+        self.assertEqual(data["functional_acceptance"]["chromecast"], "NOT TESTED")
+        self.assertNotIn("synthetic", stdout.getvalue())
+        self.assertFalse(any(re.search(r"\b(?:put|disable-user|reboot)\b", " ".join(call.args))
+                             for call in adb.shell.call_args_list))
+
+
+if __name__ == "__main__":
+    unittest.main()

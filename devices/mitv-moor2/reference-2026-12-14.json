@@ -1,0 +1,219 @@
+{
+  "captured_at": "2026-12-14",
+  "checks": {
+    "android": {
+      "data": {
+        "abi": "armeabi-v7a,armeabi",
+        "android": "11",
+        "kernel": "4.19.116++",
+        "platform": "m7632",
+        "security_patch": "2023-05-05"
+      },
+      "reason": null,
+      "source": "sanitized documented observations",
+      "status": "PASS"
+    },
+    "animations": {
+      "data": {
+        "animator_duration_scale": "0.5",
+        "transition_animation_scale": "0.5",
+        "window_animation_scale": "0.5"
+      },
+      "reason": null,
+      "source": "sanitized documented observations",
+      "status": "PASS"
+    },
+    "bootloader": {
+      "data": "locked",
+      "reason": null,
+      "source": "sanitized documented observations",
+      "status": "PASS"
+    },
+    "home": {
+      "data": "com.google.android.apps.tv.launcherx/.home.HomeActivity",
+      "reason": null,
+      "source": "sanitized documented observations",
+      "status": "PASS"
+    },
+    "identity": {
+      "data": {
+        "device": "venom",
+        "firmware": "RTM5.220609.003.1300",
+        "model": "MiTV-MOOR2",
+        "product": "flipped",
+        "sdk": "30"
+      },
+      "reason": null,
+      "source": "sanitized documented observations",
+      "status": "PASS"
+    },
+    "packages": {
+      "data": {
+        "counts": {
+          "disabled": 23,
+          "enabled": 109,
+          "installed": 132,
+          "system": 130,
+          "third_party": 2
+        },
+        "known_items": {
+          "android.autoinstalls.config.xiaomi.amelie": {
+            "effective": "disabled",
+            "override": 3,
+            "version_code": null
+          },
+          "com.amazon.amazonvideo.livingroom": {
+            "effective": "disabled",
+            "override": 3,
+            "version_code": null
+          },
+          "com.android.dynsystem": {
+            "effective": "disabled",
+            "override": 3,
+            "version_code": null
+          },
+          "com.android.printspooler": {
+            "effective": "disabled",
+            "override": 3,
+            "version_code": null
+          },
+          "com.duokan.factorytest": {
+            "effective": "disabled",
+            "override": 3,
+            "version_code": null
+          },
+          "com.google.android.apps.tv.dreamx": {
+            "effective": "disabled",
+            "override": 3,
+            "version_code": null
+          },
+          "com.google.android.feedback": {
+            "effective": "disabled",
+            "override": 3,
+            "version_code": null
+          },
+          "com.google.android.play.games": {
+            "effective": "disabled",
+            "override": 3,
+            "version_code": null
+          },
+          "com.google.android.syncadapters.calendar": {
+            "effective": "disabled",
+            "override": 3,
+            "version_code": null
+          },
+          "com.google.android.youtube.tvmusic": {
+            "effective": "disabled",
+            "override": 3,
+            "version_code": null
+          },
+          "com.iqiyi.i18n.tv": {
+            "effective": "disabled",
+            "override": 3,
+            "version_code": null
+          },
+          "com.mitv.tvhome.atv": {
+            "effective": "disabled",
+            "override": 3,
+            "version_code": null
+          },
+          "com.mitv.tvhome.michannel": {
+            "effective": "disabled",
+            "override": 3,
+            "version_code": null
+          },
+          "com.mitv.tvhome.mitvplus": {
+            "effective": "disabled",
+            "override": 3,
+            "version_code": null
+          },
+          "com.mitv.tvhome.oemtab": {
+            "effective": "disabled",
+            "override": 3,
+            "version_code": null
+          },
+          "com.miui.tv.analytics": {
+            "effective": "disabled",
+            "override": 3,
+            "version_code": null
+          },
+          "com.netflix.ninja": {
+            "effective": "disabled",
+            "override": 3,
+            "version_code": null
+          },
+          "com.xiaomi.mimusic2": {
+            "effective": "disabled",
+            "override": 3,
+            "version_code": null
+          },
+          "com.xiaomi.statistic": {
+            "effective": "disabled",
+            "override": 3,
+            "version_code": null
+          },
+          "com.xiaomi.tvqs.overseas": {
+            "effective": "disabled",
+            "override": 3,
+            "version_code": null
+          },
+          "com.xiaomo.tv.milegal": {
+            "effective": "disabled",
+            "override": 3,
+            "version_code": null
+          },
+          "com.xm.webcontent": {
+            "effective": "disabled",
+            "override": 3,
+            "version_code": null
+          },
+          "fusion.android.tv.demo": {
+            "effective": "disabled",
+            "override": 3,
+            "version_code": null
+          }
+        }
+      },
+      "reason": null,
+      "source": "sanitized documented observations",
+      "status": "PASS"
+    },
+    "protected_packages": {
+      "data": {
+        "historical_exceptions": [
+          "com.duokan.factorytest"
+        ],
+        "missing": [],
+        "unexpected_disabled": []
+      },
+      "reason": null,
+      "source": "sanitized documented observations",
+      "status": "WARN"
+    },
+    "selinux": {
+      "data": "Enforcing",
+      "reason": null,
+      "source": "sanitized documented observations",
+      "status": "PASS"
+    },
+    "verified_boot": {
+      "data": "green",
+      "reason": null,
+      "source": "sanitized documented observations",
+      "status": "PASS"
+    }
+  },
+  "kind": "tv-audit",
+  "limitations": [
+    "Package IDs for the complete installed and enabled inventories and package versions were not supplied for this reference.",
+    "No controlled before/after benchmark."
+  ],
+  "provenance": {
+    "source": "R04.1 and R07/R08 documented audit",
+    "time_precision": "day",
+    "timestamp_note": "The time of day was not supplied for this reference.",
+    "type": "historical-reference"
+  },
+  "schema_version": 1,
+  "toolkit_version": "0.3.0"
+}

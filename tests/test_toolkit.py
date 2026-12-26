@@ -181,23 +181,40 @@ class ToolkitTests(unittest.TestCase):
             run.assert_not_called()
         self.assertEqual(self.fake.writes, [])
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux write journal")
+    def test_linux_apply_rejects_invalid_inputs_before_journaling(self):
+        self.fake.firmware = "MISMATCH"
+        self.change("--apply", expected=1)
+        self.fake.firmware = FW
+        self.change("--apply", package="com.android.vending", expected=1)
+        self.fake.package_dump = f"Hidden system packages:\n  Package [{APP}] (old):\n"
+        self.change("--apply", expected=1)
+        self.fake.package_dump = None
+        self.fake.installed.pop(APP)
+        self.change("--apply", expected=1)
+        self.fake.settings[KEY] = "null"
+        self.cli("change", "conservative", "--serial", SERIAL, "--animation", KEY, "--apply",
+                 "--journal", self.journal, expected=1)
+        self.assertFalse(self.journal.exists())
+        self.assertEqual(self.fake.writes, [])
+
     def test_firmware_mismatch(self):
         self.fake.firmware = "INCOMPATIBLE"
-        _, err = self.change("--apply", expected=1)
+        _, err = self.change(expected=1)
         self.assertIn("firmware mismatch", err)
         self.assertFalse(self.journal.exists())
         self.assertEqual(self.fake.writes, [])
 
     def test_missing_package(self):
         del self.fake.installed[APP]
-        _, err = self.change("--apply", expected=1)
+        _, err = self.change(expected=1)
         self.assertIn("unavailable", err)
         self.assertEqual(self.fake.writes, [])
 
     def test_protected_and_unreviewed_packages(self):
-        _, err = self.change("--apply", package="com.android.vending", expected=1)
+        _, err = self.change(package="com.android.vending", expected=1)
         self.assertIn("Protected package", err)
-        _, err = self.change("--apply", package="com.example.other", expected=1)
+        _, err = self.change(package="com.example.other", expected=1)
         self.assertIn("write allowlist", err)
         self.assertEqual(self.fake.writes, [])
 
@@ -207,6 +224,7 @@ class ToolkitTests(unittest.TestCase):
                      "--apply", "--journal", self.journal, expected=1)
         self.assertEqual(self.fake.writes, [])
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux write journal")
     def test_failure_after_mutation_leaves_recoverable_journal(self):
         self.fake.failure = lambda argv: subprocess.TimeoutExpired(argv, 15)
         self.change("--apply", expected=1)
@@ -221,6 +239,7 @@ class ToolkitTests(unittest.TestCase):
         self.assertEqual(self.fake.installed[APP], 0)
         self.assertIn("default-state", self.fake.writes[-1])
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux write journal")
     def test_verified_apply_and_restore_explicit_enable(self):
         self.fake.installed[APP] = 1
         self.change("--apply")
@@ -231,12 +250,14 @@ class ToolkitTests(unittest.TestCase):
         self.assertIn("enable", self.fake.writes[-1])
         self.rollback("--apply", expected=1)
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux write journal")
     def test_failed_readback_cannot_claim_success(self):
         self.fake.noop = True
         self.change("--apply", expected=1)
         self.assertFalse((self.journal / "applied.json").exists())
         self.assertEqual(len(self.fake.writes), 1)
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux write journal")
     def test_declines_preexisting_disabled_package(self):
         for state in (2, 3, 4):
             self.fake.installed[APP] = state
@@ -244,6 +265,7 @@ class ToolkitTests(unittest.TestCase):
         self.assertFalse(self.journal.exists())
         self.assertFalse(self.fake.writes)
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux write journal")
     def test_rollback_refuses_drift_and_other_device(self):
         self.change("--apply")
         self.fake.hardware_id = "synthetic-device-b"
@@ -253,6 +275,7 @@ class ToolkitTests(unittest.TestCase):
         self.rollback("--apply", expected=1)
         self.assertEqual(len(self.fake.writes), 1)
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux write journal")
     def test_animation_restores_missing_setting_by_deleting(self):
         self.cli("change", "conservative", "--serial", SERIAL, "--animation", KEY,
                  "--apply", "--journal", self.journal)
@@ -261,6 +284,7 @@ class ToolkitTests(unittest.TestCase):
         self.assertNotIn(KEY, self.fake.settings)
         self.assertEqual(self.fake.writes[-1], ("settings", "delete", "global", KEY))
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux write journal")
     def test_animation_restores_original_numeric_text(self):
         self.fake.settings[KEY] = "1.0"
         self.cli("change", "conservative", "--serial", SERIAL, "--animation", KEY,
@@ -305,6 +329,7 @@ class ToolkitTests(unittest.TestCase):
                 self.assertEqual(error.exception.code, 2)
         self.assertFalse(self.fake.writes)
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux write journal")
     def test_transport_replacement_does_not_redirect_write(self):
         real_sync = tv.sync_dir
 
@@ -318,6 +343,7 @@ class ToolkitTests(unittest.TestCase):
         self.assertFalse(self.fake.writes)
         self.assertFalse((self.journal / "applied.json").exists())
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux write journal")
     def test_backup_sync_failure_prevents_write(self):
         with patch.object(tv.os, "fsync", side_effect=OSError("simulated backup failure")):
             self.change("--apply", expected=1)
@@ -331,7 +357,7 @@ class ToolkitTests(unittest.TestCase):
             f"Hidden system packages:\n  Package [{APP}] (factory):\n"
             "    User 0: installed=true enabled=0\n"
         )
-        _, err = self.change("--apply", expected=1)
+        _, err = self.change(expected=1)
         self.assertIn("Invalid explicit", err)
         self.assertFalse(self.fake.writes)
 
@@ -349,10 +375,11 @@ class ToolkitTests(unittest.TestCase):
     def test_literal_null_animation_value_prevents_write(self):
         self.fake.settings[KEY] = "null"
         _, err = self.cli("change", "conservative", "--serial", SERIAL, "--animation", KEY,
-                          "--apply", "--journal", self.journal, expected=1)
+                          "--journal", self.journal, expected=1)
         self.assertIn("setting is absent", err)
         self.assertFalse(self.fake.writes)
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux write journal")
     def test_rollback_without_write_checks_effective_default_state(self):
         self.change("--apply")
         self.fake.installed[APP] = 0
@@ -361,6 +388,7 @@ class ToolkitTests(unittest.TestCase):
         self.assertEqual(len(self.fake.writes), 1)
         self.assertFalse((self.journal / "restored.json").exists())
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux write journal")
     def test_interrupted_rollback_can_be_retried(self):
         self.change("--apply")
         real_link = tv.os.link

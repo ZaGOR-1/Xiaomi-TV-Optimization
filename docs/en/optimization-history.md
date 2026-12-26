@@ -18,6 +18,7 @@
 | R05, 2026-12-14 | Same target, stock HOME and no reported media session | Five normal-mode samples and a launcher service review. Apps Only Mode comparison deferred. See [performance](performance.md). |
 | R06, 2026-12-14 | OpenWrt 25.12.6, documented TV firmware | Router and host DNS results agreed for three names. The TV system-resolver probe showed the same success/failure pattern. A bounded HOME socket series showed public Google peers. Rule deltas and registry ownership were recorded with attribution limits. No new filter candidate. |
 | R07/R08, 2026-12-14 | MiTV-MOOR2 / RTM5.220609.003.1300 | One owner-performed normal restart. The boot session changed. Exact installed, enabled and disabled lists, stock HOME, animation scales and Private DNS matched. Factory Reset was not run. |
+| Owner-supplied audit, 2026-12-26 | MiTV-MOOR2 / RTM5.220609.003.1300 | 134 installed, 111 enabled and the same 23 disabled with user-0 override 3. The owner supplied 14 functional passes and six untested functions. The complete installed IDs and versions are unavailable in this reference. See [sanitized reference](../../devices/mitv-moor2/reference-2026-12-26.json). |
 
 ### Missing evidence
 

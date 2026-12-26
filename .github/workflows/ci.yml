@@ -32,3 +32,22 @@ jobs:
           printf '%s\n' "$RUNNER_TEMP/r01-ci/bin" >> "$GITHUB_PATH"
       - name: Run local quality and privacy checks
         run: bash scripts/check.sh
+
+  windows-read-only:
+    name: Windows read-only checks
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Run repository checks and mock tests in PowerShell
+        shell: pwsh
+        run: |
+          python --version
+          python scripts/check_repository.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python scripts/tv_toolkit.py validate-profiles
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -v
+          exit $LASTEXITCODE
